@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com; frame-src https://www.youtube.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>music</title>
+<style>html, body { margin: 0; background: #000; overflow: hidden; } iframe { display: block; border: 0; }</style>
+</head>
+<body>
+<div id="spot"></div>
+<script>
+// YouTube's code reports the address of the page it runs in. Keeping it in this
+// separate page means it never sees the private part of the sky's link.
+const sky = parent !== window && parent.skyPlayer;
+function onYouTubeIframeAPIReady() {
+  const player = new YT.Player('spot', {
+    width: 200, height: 200,
+    playerVars: { controls: 0, disablekb: 1, playsinline: 1, rel: 0, fs: 0, origin: location.origin },
+    events: {
+      onReady: () => sky.ready(player), onStateChange: e => sky.state(e.data), onError: e => sky.error(e.data), onAutoplayBlocked: () => sky.blocked()
+    }
+  });
+}
+if (sky) {
+  const el = document.createElement('script');
+  el.src = 'https://www.youtube.com/iframe_api';
+  el.onerror = () => sky.offline();
+  document.head.append(el);
+}
+</script>
+</body>
+</html>
