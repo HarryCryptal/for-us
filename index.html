@@ -121,7 +121,7 @@
 </form></div>
 
 <script src="mqtt.min.js"></script>
-<script src="scenes.js?v=2"></script>
+<script src="scenes.js?v=5"></script>
 <script>
 'use strict';
 /* ============================================================================
@@ -147,7 +147,7 @@
    mqtt.min.js is MQTT.js 5.18.1 (MIT), see mqtt.LICENSE.md.
    ========================================================================== */
 
-const VERSION = 2;
+const VERSION = 5;
 const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const RISE = 1.6;            // seconds from launch to burst
 const FINALE_LEN = 80;       // seconds
@@ -271,9 +271,10 @@ function makeShell(type, size, seed) {
 }
 
 // The finale is built entirely from one seed.
+const LIFT = 11;             // how much higher everything bursts, above the rooftops
 function makeFinale(seed) {
   const r = rng(seed), list = [];
-  const add = (t, type, x, y, size, z = 0) => list.push({ t, type, x, y, z, size, seed: Math.floor(r() * 4294967296) });
+  const add = (t, type, x, y, size, z = 0) => list.push({ t, type, x, y: y + LIFT, z, size, seed: Math.floor(r() * 4294967296) });
   const pick = a => a[Math.floor(r() * a.length)];
   for (let i = 0; i < 7; i++) add(2.2 + i * 2.6, ['peony', 'willow', 'flower', 'ring', 'peony', 'heart', 'willow'][i], (i % 2 ? 1 : -1) * (8 + r() * 20), 34 + r() * 14, 1 + r() * 0.2, -r() * 8);
   for (let i = 0; i < 10; i++) {
@@ -402,11 +403,11 @@ void main(){
 const pLayer = program(`
 attribute vec2 aQ; varying vec2 vQ; void main(){ vQ = aQ; gl_Position = vec4(aQ, 0.0, 1.0); }`, `
 precision highp float; varying vec2 vQ;
-uniform sampler2D uTex; uniform vec3 uRight, uUp, uFwd; uniform vec2 uK2; uniform float uT, uN, uMirror, uShow, uLit; uniform vec3 uSpan;
+uniform sampler2D uTex; uniform vec3 uRight, uUp, uFwd; uniform vec2 uK2; uniform float uT, uN, uMirror, uShow, uLit, uSlide; uniform vec3 uSpan;
 uniform vec3 uGP[${NG}], uGC[${NG}];
 void main(){
   vec3 d = normalize(uFwd + uRight * vQ.x * uK2.x + uUp * vQ.y * uK2.y);
-  float az = atan(d.x, -d.z), t = d.y / max(length(d.xz), 0.001), dimmer = 1.0;
+  float az = atan(d.x, -d.z) + uSlide, t = d.y / max(length(d.xz), 0.001), dimmer = 1.0;
   if (uMirror > 0.5 && t < 0.0) {
     float dist = 6.0 / max(-t, 0.004), near = clamp(-t * 9.0, 0.0, 1.0);
     float rip = sin(dist * 1.3 - uT * 1.6 + sin(az * 40.0 + uT) * 1.5) + sin(dist * 0.53 + uT * 0.9 + az * 23.0);
@@ -456,12 +457,16 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 const EYE = [0, 6, 72];
-const cam = { yaw: 0, pitch: 0, ty: 0, tp: 0, r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, -1], vp: new Float32Array(16) };
+let sceneState = { s: 'lake', rev: 0, by: '' };          // what both of you chose
+const cam = { tilt: 0.33, up: 0, yaw: 0, pitch: 0, ty: 0, tp: 0, r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, -1], vp: new Float32Array(16) };
 function updateCam(dt) {
   const ease = 1 - Math.exp(-dt * 7);
   cam.yaw += (cam.ty - cam.yaw) * ease; cam.pitch += (cam.tp - cam.pitch) * ease;
-  const p = 0.29 + cam.pitch, cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(p), sp = Math.sin(p);
-  const r = cam.r = [cy, 0, sy], u = cam.u = [-sy * sp, cp, cy * sp], f = cam.f = [sy * cp, sp, -cy * cp];
+  cam.tilt += ((SkyScenes.list[sceneState.s].tilt || 0.33) - cam.tilt) * (1 - Math.exp(-dt * 2.2));   // look up a little more, to where the fireworks are
+  cam.up += ((SkyScenes.list[sceneState.s].upright || 0) - cam.up) * (1 - Math.exp(-dt * 2.2));
+  const p = cam.tilt + cam.pitch, cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), a = p * (1 - cam.up), lift = Math.tan(p * cam.up), cp = Math.cos(a), sp = Math.sin(a);
+  const r = cam.r = [cy, 0, sy], up = [-sy * sp, cp, cy * sp], f = [sy * cp, sp, -cy * cp], u = up.map((v, i) => v - lift * f[i]);
+  cam.u = up; cam.f = f.map((v, i) => v + lift * up[i]);   // `up` 1: the view is shifted, not tipped, so walls stay upright
   const d = v => -(v[0] * EYE[0] + v[1] * EYE[1] + v[2] * EYE[2]), fx = FY * H / W;
   cam.vp.set([r[0] * fx, u[0] * FY, 0, f[0], r[1] * fx, u[1] * FY, 0, f[1], r[2] * fx, u[2] * FY, 0, f[2], d(r) * fx, d(u) * FY, 0, d(f)]);
 }
@@ -480,11 +485,11 @@ updateCam(0);
 // Scenes: shared by both people, painted in scenes.js
 // ---------------------------------------------------------------------------
 const SCENES = SkyScenes.list;
-let sceneState = { s: 'lake', rev: 0, by: '' };          // what both of you chose
 let shown = null, show = 0;                              // what is on screen, and how far it has faded in
+const shownLimit = () => SCENES[sceneState.s].slides ? 4096 : 6144;   // the city has four pictures, so keep each one smaller
 function paint(fn, seed) {
   const c = document.createElement('canvas'), max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  c.width = Math.min(4096, max); c.height = Math.round(c.width * 0.42);
+  c.width = Math.min(Math.max(4096, Math.min(shownLimit(), Math.ceil(cv.height * FY * SkyScenes.L / 512) * 512)), max); c.height = Math.round(c.width * 0.42);
   const x = c.getContext('2d'), k = c.height / (SkyScenes.TOP - SkyScenes.BOTTOM);
   x.setTransform(c.width / (2 * SkyScenes.L), 0, 0, -k, c.width / 2, SkyScenes.TOP * k);
   fn(x, rng(seed));
@@ -501,11 +506,11 @@ function stepScene(dt) {     // fade out, swap, fade in: about two seconds
   if (shown && shown.id !== want) {
     show = Math.max(0, show - dt / 0.9);
     if (show > 0) return;
-    gl.deleteTexture(shown.back); gl.deleteTexture(shown.front); shown = null;
+    shown.backs.forEach(b => gl.deleteTexture(b)); gl.deleteTexture(shown.front); shown = null;
   }
   if (!shown) {
     const d = SCENES[want], seed = 2027 + Object.keys(SCENES).indexOf(want) * 101;
-    shown = { id: want, d, sky: d, back: paint((c, r) => d.back(c, r), seed), front: paint((c, r) => d.front(c, r), seed + 7) };
+    shown = { id: want, d, sky: d, backs: (d.slides ? ['far', 'mid', 'near'] : ['back']).map((k, i) => paint((c, r) => d[k](c, r), seed + i * 31)), front: paint((c, r) => d.front(c, r), seed + 7) };
     shown.lights = d.lights();
   } else show = Math.min(1, show + dt / 0.9);
 }
@@ -522,9 +527,9 @@ function adoptScene(m) { if (validScene(m) && newer(m, sceneState)) { sceneState
 function lightAt(az, t, dist, col, b, size) { dot(dist * Math.sin(az), EYE[1] + dist * t, EYE[2] - dist * Math.cos(az), col, b, size * dist); }
 const drifters = (() => { const r = rng(77); return Array.from({ length: 420 }, () => [r(), r(), r(), r(), r()]); })();
 function sceneLights(t) {
-  for (const [az, h, col, b, size, blink] of shown.lights) {
+  for (const [az, h, col, b, size, blink, slide = 0] of shown.lights) {
     const k = blink >= 2 ? Math.pow(0.5 + 0.5 * Math.sin(t * blink * 1.2 + az * 9), 4) : blink ? 0.72 + 0.28 * Math.sin(t * 2.3 + az * 41 + h * 67) : 1;
-    lightAt(az, h, shown.d.water && h > 0 ? 300 : 40, col, b * k * show, size);
+    lightAt(az - cam.yaw * slide, h, shown.d.water && h > 0 ? 300 : 40, col, b * k * show, size);
   }
 }
 const PETALS = [[1.0, 0.50, 0.60], [0.95, 0.26, 0.42], [1.0, 0.76, 0.74]];
@@ -547,14 +552,14 @@ function sceneMotes(t) {     // in front of the fireworks: petals, fireflies, sn
     }
   }
 }
-function drawLayer(tex, mirror, t) {
+function drawLayer(tex, mirror, t, slide = 0) {
   use(pLayer);
   const U = pLayer.u;
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(pLayer.a.aQ, 2, gl.FLOAT, false, 0, 0);
   gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.uTex, 0);
   view(U, t);
-  gl.uniform1f(U.uMirror, mirror); gl.uniform1f(U.uLit, shown.d.lit); gl.uniform1f(U.uShow, show * show * (3 - 2 * show)); gl.uniform3f(U.uSpan, SkyScenes.L, SkyScenes.BOTTOM, SkyScenes.TOP);
+  gl.uniform1f(U.uMirror, mirror); gl.uniform1f(U.uSlide, cam.yaw * slide); gl.uniform1f(U.uLit, shown.d.lit); gl.uniform1f(U.uShow, show * show * (3 - 2 * show)); gl.uniform3f(U.uSpan, SkyScenes.L, SkyScenes.BOTTOM, SkyScenes.TOP);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.blendFunc(gl.ONE, gl.ONE);
 }
@@ -687,7 +692,7 @@ function frame(now) {
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
   use(pDot);
   drawDots(stars.buf, Math.floor(stars.n * shown.d.stars), 0, t); if (wet) drawDots(stars.buf, stars.n, 1, t);
-  drawLayer(shown.back, wet, t);
+  shown.backs.forEach((b, i) => drawLayer(b, wet, t, shown.d.slides ? shown.d.slides[i] : 0));
   gl.bindBuffer(gl.ARRAY_BUFFER, dotBuf);
   gl.bufferSubData(gl.ARRAY_BUFFER, 0, dotData.subarray(0, dots * DOT));
   use(pDot);
@@ -712,7 +717,7 @@ function frame(now) {
       }
     }
   }
-  drawLayer(shown.front, 0, t);
+  drawLayer(shown.front, 0, t, shown.d.frontSlide || 0);
   if (dots > far) { use(pDot); drawDots(dotBuf, dots - far, 0, t, far); }
   moveNotes();
 }
@@ -956,7 +961,7 @@ function onMessage(m) {
   if (m.k === 'c' && num(m.x, -110, 110) && num(m.y, -40, 100)) { peer.tx = m.x; peer.ty = m.y; peer.moved = performance.now(); }
   else if (m.k === 'p' && m.to === me && num(m.t0, 0, 1e14)) net.send({ k: 'q', to: m.f, t0: m.t0, t1: wall(), run: m.run });
   else if (m.k === 'q' && m.to === me && m.run === syncRun && num(m.t0, 0, 1e14) && num(m.t1, 0, 1e14)) { const t2 = wall(); samples.push({ rtt: t2 - m.t0, off: m.t1 - (m.t0 + t2) / 2 }); }
-  else if (m.k === 'l' && TYPES.includes(m.type) && num(m.x, -80, 80) && num(m.y, 10, 72) && num(m.size, 0.5, 2) && num(m.seed, 0, 4294967295) && num(m.at, 0, 1e14)) {
+  else if (m.k === 'l' && TYPES.includes(m.type) && num(m.x, -80, 80) && num(m.y, 10, 86) && num(m.size, 0.5, 2) && num(m.seed, 0, 4294967295) && num(m.at, 0, 1e14)) {
     const late = shared() - m.at;
     if (late < 5000 && late > -4000 && spend()) addShell({ burstAt: m.at, type: m.type, x: m.x, y: m.y, size: m.size, seed: m.seed });
   }
@@ -965,12 +970,12 @@ function onMessage(m) {
 
 function launch(x, y, size, type, seed = newSeed()) {
   if (!type) { const r = Math.random(); type = r < 0.3 ? 'peony' : r < 0.47 ? 'ring' : r < 0.62 ? 'willow' : r < 0.78 ? 'crackle' : r < 0.9 ? 'flower' : 'heart'; }
-  x = clamp(x, -80, 80); y = clamp(y, 14, 72);
+  x = clamp(x, -80, 80); y = clamp(y, 32, 84);
   const at = shared() + RISE * 1000;
   net.send({ k: 'l', type, x, y, size, seed, at });
   return addShell({ burstAt: at, type, x, y, size, seed });
 }
-function welcome() { launch(-11, 36, 0.8, 'flower'); launch(11, 36, 0.8, 'heart'); }
+function welcome() { launch(-11, 36 + LIFT, 0.8, 'flower'); launch(11, 36 + LIFT, 0.8, 'heart'); }
 
 // ---------------------------------------------------------------------------
 // Finale
@@ -1264,7 +1269,7 @@ $('gate').querySelector('form').addEventListener('submit', e => {
   }
   enter();
   if (fresh) copyLink();
-  setTimeout(() => { if (!peer && !finale) launch(0, 38, 1, 'peony'); }, 700);
+  setTimeout(() => { if (!peer && !finale) launch(0, 38 + LIFT, 1, 'peony'); }, 700);
 });
 addEventListener('hashchange', () => location.reload());
 
@@ -1308,7 +1313,7 @@ $('noteForm').addEventListener('submit', e => {
   closeNote();
   if (!text) return;
   lastNote = performance.now();
-  const x = clamp(pointer[0], -45, 45), y = clamp(pointer[1], 22, 58);
+  const x = clamp(pointer[0], -45, 45), y = clamp(pointer[1], 34, 72);
   showNote(text, x, y, false); net.send({ k: 'n', text, x, y });
 });
 addEventListener('keydown', e => {

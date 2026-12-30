@@ -139,72 +139,242 @@ window.SkyScenes = (() => {
   };
 
   // ---- rooftop ------------------------------------------------------------
-  const rooftop = {
-    label: 'rooftop', water: 0, lit: 1.5, stars: 0.55, low: [0.105, 0.062, 0.110], top: [0.012, 0.012, 0.038], haze: [0.150, 0.075, 0.060], ground: [0.030, 0.022, 0.034], beacons: [],
-    back(c, r) {
-      const beacons = this.beacons = [];
-      const block = (x, w, top, body, cell, lit, warm) => {
-        const edge = x + w; let y = top;
-        c.fillStyle = fade(c, top, top - 0.32, rgb(body), rgb(mix(body, [74, 46, 52], 0.30)));
-        c.fillRect(x, BOTTOM, w, top - BOTTOM);
-        const style = r();
-        if (style < 0.28) { c.fillRect(x + w * 0.2, top, w * 0.6, w * 0.22); y = top + w * 0.22; }
-        else if (style < 0.40) { poly(c, [[x, top], [edge, top], [x + w / 2, top + w * 0.55]], rgb(body)); y = top + w * 0.5; }
-        else if (style < 0.55) { c.fillRect(x + w * 0.12, top, w * 0.2, w * 0.13); c.fillRect(x + w * 0.55, top, w * 0.3, w * 0.09); }
-        c.fillStyle = rgb(mix(body, [96, 88, 140], 0.24)); c.fillRect(x, BOTTOM, w * 0.045, top - BOTTOM);
-        const cw = cell, ch = cell * 1.45, bands = r() < 0.22;
-        for (let wy = top - ch * 1.3; wy > BOTTOM; wy -= ch) {
-          const row = r();
-          for (let wx = x + cw * 0.7; wx < edge - cw * 0.9; wx += cw) {
-            if (r() > (bands ? (row < 0.45 ? 0.85 : 0.05) : lit)) continue;
-            const col = r() < warm ? pick(r, [[255, 194, 112], [255, 214, 150], [240, 166, 88]]) : pick(r, [[176, 206, 255], [226, 234, 255]]);
-            c.fillStyle = rgb(col, 0.35 + r() * 0.6); c.fillRect(wx, wy, cw * 0.56, ch * 0.5);
-          }
-        }
-        return y;
-      };
-      for (let x = -L; x < L;) { const w = 0.022 + r() * 0.045; block(x, w, 0.015 + Math.pow(r(), 2) * 0.13, [35, 29, 54], 0.0048, 0.30, 0.7); x += w * (0.85 + r() * 0.2); }
-      c.fillStyle = fade(c, 0.13, -0.05, rgb([120, 66, 84], 0), rgb([130, 72, 78], 0.20)); c.fillRect(-L, -0.05, 2 * L, 0.18);
-      for (let x = -L; x < L;) {
-        const w = 0.05 + r() * 0.075, tall = r() < 0.17, top = tall ? 0.17 + r() * 0.13 : -0.02 + r() * 0.12;
-        const y = block(x, w, top, mix([24, 21, 42], [17, 18, 36], r()), 0.0078, 0.33, 0.72);
-        if (tall) { const m = x + w / 2; line(c, [[m, y - 0.01], [m, y + 0.055]], 0.0028, rgb([24, 21, 42])); beacons.push([m, y + 0.056]); }
-        x += w * (0.98 + r() * 0.35);
+  // A flat, straight-on skyline in layers: pale haze far away, near-black roofs up
+  // close. X is to the right and Y above eye level, both measured on a wall 1 unit ahead;
+  // something e further back lands at X / (1 + e), Y / (1 + e), which gives each block its sides.
+  const flat = (X, Y) => { const az = Math.atan(X); return [az, Y * Math.cos(az)]; };
+  const LIT = [[255, 176, 92], [255, 200, 122], [255, 222, 160], [255, 158, 82]], NEON = { pink: [255, 78, 178], cyan: [96, 224, 236], violet: [176, 104, 255] };
+  function slab(c, x0, y0, x1, y1, fill) {
+    const n = Math.max(1, Math.ceil(Math.abs(Math.atan(x1) - Math.atan(x0)) / 0.05)), p = [];
+    for (let i = 0; i <= n; i++) p.push(flat(x0 + (x1 - x0) * i / n, y1)); for (let i = n; i >= 0; i--) p.push(flat(x0 + (x1 - x0) * i / n, y0));
+    poly(c, p, fill);
+  }
+  function neonGlow(c, x, y, s, col, a) { const p = flat(x, y); glow(c, p[0], p[1], s, col, a); }
+  function neonText(c, text, x, y, size, col) {
+    const p = flat(x, y); const e = 0.001, u = flat(x + e, y), v = flat(x, y + e), k = size / 40 / e; c.save(); c.transform((u[0] - p[0]) * k, (u[1] - p[1]) * k, -(v[0] - p[0]) * k, -(v[1] - p[1]) * k, p[0], p[1]); c.font = '700 40px "Trebuchet MS", Verdana, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineWidth = 9; c.strokeStyle = rgb(col, 0.28); c.strokeText(text, 0, 0); c.fillStyle = rgb(mix(col, [255, 255, 255], 0.45)); c.fillText(text, 0, 0); c.restore(); glow(c, p[0], p[1], size * 3.2, col, 0.42);
+  }
+  function neonHeart(c, x, y, s, col) {
+    const pts = []; for (let i = 0; i <= 30; i++) { const a = i / 30 * TAU; pts.push(flat(x + s * Math.pow(Math.sin(a), 3), y + s * (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 16)); }
+    neonGlow(c, x, y, s * 5, col, 0.5); line(c, pts, s * 0.30, rgb(col, 0.45)); line(c, pts, s * 0.15, rgb(mix(col, [255, 255, 255], 0.55)));
+  }
+  // A rose with overlapping petals curling round a dark heart, lit from one side.
+  function fineRose(c, r, x, y, s, col) {
+    const a0 = r() * TAU, dark = mix(col, [34, 0, 22], 0.72), light = mix(col, [255, 232, 214], 0.42);
+    for (let ring = 0; ring < 5; ring++) {
+      const n = [6, 6, 5, 4, 3][ring], d = s * [0.62, 0.50, 0.36, 0.23, 0.11][ring], q = s * [0.50, 0.44, 0.36, 0.27, 0.18][ring];
+      for (let i = 0; i < n; i++) {
+        const a = a0 + ring * 0.62 + (i + r() * 0.25) / n * TAU, px = x + Math.cos(a) * d, py = y + Math.sin(a) * d * 0.9, up = 0.5 + 0.5 * Math.sin(a + 0.6);
+        c.save(); c.translate(px, py); c.rotate(a);
+        const g = c.createRadialGradient(-q * 0.9, 0, q * 0.1, -q * 0.2, 0, q * 1.15);
+        g.addColorStop(0, rgb(dark)); g.addColorStop(0.62, rgb(mix(dark, col, 0.55 + 0.35 * up))); g.addColorStop(0.9, rgb(mix(col, light, 0.25 + 0.5 * up))); g.addColorStop(1, rgb(mix(col, light, 0.6 * up)));
+        c.beginPath(); c.moveTo(-q * 0.75, -q * 0.55); c.bezierCurveTo(-q * 0.1, -q * 1.15, q * 0.75, -q * 0.95, q * 0.78, -q * 0.12); c.bezierCurveTo(q * 0.92, q * 0.1, q * 0.7, q * 1.0, -q * 0.1, q * 0.98); c.quadraticCurveTo(-q * 0.6, q * 0.85, -q * 0.75, q * 0.55); c.closePath();
+        c.fillStyle = g; c.fill(); c.lineWidth = s * 0.022; c.strokeStyle = rgb(dark, 0.55); c.stroke(); c.restore();
       }
-      for (let i = 0; i < 24; i++) glow(c, (r() * 2 - 1) * L, -0.14 - r() * 0.12, 0.07 + r() * 0.09, [255, 150, 72], 0.20);
-      for (let x = -L; x < L;) { const w = 0.10 + r() * 0.13; block(x, w, -0.115 + r() * 0.085, mix([15, 14, 29], [21, 18, 34], r()), 0.0125, 0.30, 0.8); x += w * (1.02 + r() * 0.35); }
+    }
+    line(c, Array.from({ length: 12 }, (_, i) => { const a = a0 + i * 0.75, d = s * 0.012 * i; return [x + Math.cos(a) * d, y + Math.sin(a) * d]; }), s * 0.035, rgb(dark, 0.9));
+  }
+  function fineLeaf(c, x, y, s, a, col) {
+    c.save(); c.translate(x, y); c.rotate(a);
+    for (const q of [-1, 1]) { c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(s * 0.8, q * s * 0.75, s * 2, 0); c.closePath(); c.fillStyle = rgb(mix(col, q > 0 ? [120, 140, 90] : [0, 0, 0], q > 0 ? 0.16 : 0.22)); c.fill(); }
+    line(c, [[0, 0], [s * 1.9, 0]], s * 0.06, rgb(mix(col, [150, 170, 110], 0.35))); c.restore();
+  }
+  const rooftop = {
+    label: 'rooftop', tilt: 0.36, upright: 1, water: 0, lit: 1.1, stars: 0.75, low: [0.130, 0.140, 0.345], top: [0.048, 0.056, 0.185], haze: [0.060, 0.020, 0.110], ground: [0.020, 0.022, 0.070], beacons: [],
+    // Tools shared by the three layers of the city.
+    kit(c, r) {
+      const FLOOR = -0.62;
+      // Windows on any wall: small, square and in loose clusters, with whole patches left dark. at(u, y) finds a point on the wall.
+      const panes = (at, x0, x1, y0, y1, cw, ch, fill, chance, a, framed) => {
+        const nx = Math.max(1, Math.floor((x1 - x0) / cw)), pad = (x1 - x0 - nx * cw) / 2, seeds = [r() * 9, r() * 9, r() * 9], q = (u0, v0, u1, v1, f) => poly(c, [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)], f);
+        for (let y = y1 - ch, row = 0; y > y0; y -= ch, row++) for (let i = 0; i < nx; i++) {
+          const patch = Math.sin(i * 0.9 + seeds[0]) + Math.sin(row * 0.55 + seeds[1]) + Math.sin((i + row) * 0.37 + seeds[2]), k = r(), k2 = r(), k3 = r();
+          if (k > chance * (patch > 0.4 ? 1.7 : patch < -0.7 ? 0.12 : 0.75)) continue;
+          const x = x0 + pad + (i + (1 - fill) / 2) * cw, w = cw * fill, h = ch * fill * 0.92, cool = framed && k2 > 0.94, col = cool ? NEON.cyan : framed && k2 > 0.88 ? NEON.pink : LIT[Math.floor(k2 * 3.99)];
+          q(x, y, x + w, y + h, rgb(col, a * (0.45 + 0.55 * k3)));
+          if (framed) { const p = at(x + w / 2, y + h / 2); if (k3 > 0.55) glow(c, p[0], p[1], 0.034, col, 0.16); q(x + w * 0.46, y, x + w * 0.54, y + h, rgb([4, 5, 18])); q(x, y + h * 0.50, x + w, y + h * 0.57, rgb([4, 5, 18])); }
+        }
+      };
+      const back = (x, y, e) => flat(x / (1 + e), y / (1 + e));
+      const mast = (x, y, h, w, col) => line(c, [flat(x, y), flat(x, y + h)], w, rgb(col));
+      // A block: a front, the side you can see from here, and its roof when it is below you.
+      const tower = (x, w, top, col, o = {}) => {
+        const s = o.s || 1, d = o.d ?? w * 1.05, xe = x > 0 ? x : x + w < 0 ? x + w : null, base = o.base ?? FLOOR * s, y0 = flat(x + w / 2, top)[1], y1 = Math.min(y0 - 0.1, -0.12);
+        const foot = mix(col, o.foot || [70, 44, 124], (o.haze ?? 0.4) * 0.62), dark = mix(col, [1, 1, 9], 0.66), rim = mix(col, [120, 120, 205], 0.24), cw = (o.cw || 0) * s, ch = (o.ch || (o.cw || 0) * 1.35) * s, low = (o.low ?? -0.2) * s;
+        let seen = 0;
+        if (top < 0) poly(c, [flat(x, top), flat(x + w, top), back(x + w, top, d), back(x, top, d)], rgb(mix(col, [74, 70, 140], 0.26)));
+        if (xe !== null) {
+          const near = [], under = []; for (let i = 0; i <= 5; i++) { near.push(back(xe, top, d * i / 5)); under.push(back(xe, base, d * i / 5)); }
+          seen = Math.abs(near[5][0] - near[0][0]);
+          poly(c, [...near, ...under.reverse()], fade(c, y0, y1, rgb(dark), rgb(mix(dark, foot, 0.42))));
+          if (cw && seen > 0.012) panes((e, y) => back(xe, y, e), d * 0.07, d * 0.95, low, top - 0.018 * s, cw, ch, o.fill || 0.55, (o.chance ?? 0.4) * 0.8, (o.a || 0.8) * 0.62, o.framed);
+          line(c, near, 0.0013, rgb(mix(dark, [120, 120, 205], 0.20)));
+        }
+        slab(c, x, base, x + w, top, fade(c, y0, y1, rgb(col), rgb(foot)));
+        const sh = o.shade ?? (seen < 0.03 ? 0.24 : 0);            // straight ahead there is no side to see, so shade one edge
+        if (sh) slab(c, x + w * (1 - sh), base, x + w, top, fade(c, y0, -0.12, rgb(dark, 0.95), rgb(dark, 0.60)));
+        slab(c, x, top - 0.0035 * s, x + w, top, rgb(rim));
+        if (xe !== null && seen > 0.012) line(c, [flat(xe, top), flat(xe, Math.max(base, -0.3 * s))], 0.0012, rgb(rim, 0.55));   // the corner catches the light
+        const pad = w * 0.09, on = (u, y) => flat(u, y);
+        if (cw) panes(on, x + pad, x + w * (1 - sh) - pad * (sh ? 0.4 : 1), low, top - 0.018 * s, cw, ch, o.fill || 0.55, o.chance ?? 0.4, o.a || 0.8, o.framed);
+        return { x, w, top, d, s, col, xe };
+      };
+      const tank = (x, y, h, d) => {                                // a round water tank on legs, lit from the right
+        const p = flat(x, y), g = c.createLinearGradient(p[0] - h * 0.42, 0, p[0] + h * 0.42, 0); g.addColorStop(0, rgb(mix(d, [0, 0, 6], 0.5))); g.addColorStop(0.68, rgb(mix(d, [96, 92, 170], 0.26))); g.addColorStop(1, rgb(mix(d, [0, 0, 6], 0.2)));
+        for (const e of [-0.32, -0.08, 0.14, 0.32]) line(c, [[p[0] + e * h, p[1] - h * 0.3], [p[0] + e * h * 0.9, p[1] + h * 0.5]], h * 0.06, rgb(d));
+        disc(c, p[0], p[1] + h * 0.47, h * 0.42, rgb(mix(d, [0, 0, 6], 0.5)), h * 0.09); poly(c, [[p[0] - h * 0.42, p[1] + h * 0.47], [p[0] + h * 0.42, p[1] + h * 0.47], [p[0] + h * 0.4, p[1] + h * 1.1], [p[0] - h * 0.4, p[1] + h * 1.1]], g);
+        poly(c, [[p[0] - h * 0.47, p[1] + h * 1.08], [p[0] + h * 0.47, p[1] + h * 1.08], [p[0], p[1] + h * 1.42]], g);
+      };
+      // What stands on a roof sits back from the edge: painted before a tall block, after one below you.
+      const roof = (x, w, top, col, k, s = 1, depth = w * 1.05) => {
+        const d = mix(col, [0, 0, 14], 0.25), q = r(), e = 1 + depth * 0.5, X = u => (x + w * u) / e, Y = top / e;
+        if (k < 0.24) { const f = 1 + depth * 0.2; tower((x + w * 0.18) / f, w * 0.62 / f, top / f + w * 0.17, col, { s, d: depth * 0.6, haze: 0, base: top / f - 0.02 * s }); tower(X(0.34), w * 0.3 / e, Y + w * 0.31, d, { s, d: depth * 0.25, haze: 0, base: Y }); }
+        else if (k < 0.42) tank(X(0.3 + q * 0.35), Y, Math.min(0.036, w / s * 0.30), d);
+        else if (k < 0.62) { tower(X(0.52), w * 0.24 / e, Y + 0.020 * s, d, { s, d: depth * 0.3, haze: 0, base: Y - 0.01 }); for (let i = 0; i < 3; i++) mast(X(0.2 + 0.13 * i), Y, (0.022 + r() * 0.03) * s, 0.0016, d); }
+        else if (k < 0.80) { tower(X(0.2), w * 0.34 / e, Y + 0.016 * s, d, { s, d: depth * 0.35, haze: 0, base: Y - 0.01 }); mast(X(0.37), Y, (0.052 + q * 0.03) * s, 0.0022, d); }
+      };
+      const block = (x, w, top, col, o, k) => { const s = o.s || 1, d = o.d ?? w * 1.05; if (top > 0) roof(x, w, top, col, k, s, d); const b = tower(x, w, top, col, o); if (o.trim) o.trim(b); if (top <= 0) roof(x, w, top, col, k, s, d); };
+      // Blocks further round to the side keep their distance from you, so you see them corner-on. Returned outermost first.
+      const ring = (from, make) => {
+        const out = [];
+        for (const side of [-1, 1]) for (let a = from * (side < 0 ? 1.02 : 1); a < 1.5;) {
+          const s = 1 / Math.cos(Math.min(a, 1.42)), b = make(), w = b.w * s, d = b.w * (0.9 + r() * 0.5) * s, inner = Math.tan(a) , e = 1 + d, x0 = inner * (1 + d * 0.55);
+          out.push({ x: side > 0 ? x0 : -x0 - w, w, d, s, top: b.top * s, a }); a = Math.atan(x0 + w) + b.gap;
+        }
+        return out;
+      };
+      const outside = (a, b) => Math.abs(b.x + b.w / 2) - Math.abs(a.x + a.w / 2);
+      const mist = (y0, y1, col, a) => { const p = c.createLinearGradient(0, y1, 0, y0); p.addColorStop(0, rgb(col, 0)); p.addColorStop(1, rgb(col, a)); c.fillStyle = p; c.fillRect(-L, BOTTOM, 2 * L, y1 - BOTTOM); };
+      const street = (x, y, w, h, a) => { const p = flat(x, y); c.save(); c.translate(p[0], p[1]); c.scale(1, h / w); glow(c, 0, 0, w, [206, 112, 232], a); c.restore(); };
+      return { panes, back, mast, tower, tank, block, ring, outside, mist, street };
+    },
+    // Far to near. The number is how far a layer slides as you turn your head.
+    slides: [0, 0.055, 0.12], frontSlide: 0.17,
+    far(c, r) {
+      const { mast, block, ring, outside, mist, street } = this.kit(c, r), row = (from, to, step) => { const out = []; for (let x = -from; x < from;) { const b = step(); out.push({ x, w: b.w, top: b.top, s: 1, d: b.w }); x += b.w + b.gap; } return out; };
+      this.beacons = [];
+      for (let i = 0; i < 26; i++) {               // low cloud, lit from below by the city
+        const x = (r() * 2 - 1) * L, y = 0.20 + r() * 0.34, w = 0.16 + r() * 0.24; c.save(); c.translate(x, y); c.scale(1, 0.30 + r() * 0.14); glow(c, 0, 0, w, [82, 92, 176], 0.17); c.restore();
+      }
+      const A = () => ({ w: 0.05 + r() * 0.07, top: 0.10 + Math.pow(r(), 1.5) * 0.22, gap: r() * 0.03 }), B = () => ({ w: 0.07 + r() * 0.08, top: 0.08 + r() * 0.19, gap: 0.01 + r() * 0.05 });
+      for (const b of [...row(0.66, 0.66, A), ...ring(0.60, A)].sort(outside)) { block(b.x, b.w, b.top, mix([30, 32, 78], [25, 27, 68], r()), { haze: 0.62, s: b.s, d: b.d, cw: 0.0105, chance: 0.10, a: 0.35, low: 0 }, 1); if (r() < 0.3) mast(b.x + b.w / 2, b.top, 0.03 * b.s, 0.0016, [30, 32, 78]); }
+      mist(-0.05, 0.26, [84, 62, 160], 0.22); street(0.13, 0.0, 0.42, 0.34, 0.40);
+      for (const b of [...row(0.70, 0.70, B), ...ring(0.63, B)].sort(outside)) block(b.x, b.w, b.top, mix([23, 25, 64], [18, 20, 54], r()), { haze: 0.52, s: b.s, d: b.d, cw: 0.0115, chance: 0.22, a: 0.5, low: -0.05 }, r());
+      mist(-0.08, 0.17, [78, 54, 150], 0.18);
+    },
+    mid(c, r) {
+      const { back, mast, tower, block, ring, outside, mist, street } = this.kit(c, r), beacons = this.beacons;
+      // ---- the landmarks
+      const S = [-0.380, 0.150], col1 = [14, 15, 44];                             // tall slab with a neon crown
+      tower(S[0], S[1], 0.435, col1, { haze: 0.24, d: 0.22, cw: 0.0098, ch: 0.0125, fill: 0.50, chance: 0.60, a: 0.74, low: -0.12 });
+      tower(S[0] + 0.012, S[1] - 0.024, 0.447, [10, 11, 34], { d: 0.17, base: 0.434, haze: 0, shade: 0 }); slab(c, S[0] + 0.022, 0.447, S[0] + S[1] - 0.022, 0.451, rgb(mix(NEON.pink, [255, 255, 255], 0.3)));
+      neonText(c, 'SKYLINE', S[0] + S[1] / 2, 0.467, 0.0235, NEON.pink); neonGlow(c, S[0] + S[1] / 2, 0.485, 0.17, NEON.pink, 0.26);
+      const T = [0.385, 0.140], m2 = T[0] + T[1] / 2, col2 = [14, 15, 45];         // tower with a coloured spire
+      const deep = 0.20, mt = m2 / (1 + deep / 2), tier = k => { const e = deep / 2 - T[1] * k; return { x: m2 / (1 + e) - T[1] * k / (1 + e), w: T[1] * k * 2 / (1 + e), d: T[1] * k * 2 / (1 + e) }; };   // centred front to back as well as side to side
+      neonGlow(c, mt, 0.405, 0.12, NEON.pink, 0.24); neonGlow(c, mt, 0.455, 0.09, NEON.cyan, 0.26); mast(mt, 0.488, 0.078, 0.0034, [86, 120, 180]); mast(mt, 0.535, 0.045, 0.0018, [200, 110, 160]); beacons.push(flat(mt, 0.582));
+      for (const [k, a, b, bands] of [[0.08, 0.457, 0.491, [[0.467, NEON.cyan]]], [0.16, 0.427, 0.457, [[0.435, NEON.cyan], [0.446, NEON.cyan]]], [0.27, 0.405, 0.427, [[0.410, NEON.pink], [0.418, NEON.pink]]], [0.37, 0.381, 0.405, [[0.386, [255, 170, 110]], [0.392, [255, 150, 100]], [0.398, [255, 128, 96]]]], [0.45, 0.365, 0.381, []]]) {
+        const q = tier(k); tower(q.x, q.w, b, mix(col2, [16, 18, 52], 0.35), { d: q.d, base: a - 0.030, haze: 0, shade: 0 });
+        for (const [y, col] of bands) { slab(c, q.x, y, q.x + q.w, y + 0.0036, rgb(mix(col, [255, 255, 255], 0.25), 0.95)); poly(c, [flat(q.x, y), flat(q.x, y + 0.0036), back(q.x, y + 0.0036, q.d), back(q.x, y, q.d)], rgb(col, 0.6)); }
+      }
+      tower(T[0], T[1], 0.365, col2, { haze: 0.22, d: 0.20, cw: 0.0102, ch: 0.0130, fill: 0.50, chance: 0.50, a: 0.72, low: -0.12 });
+      const D = [0.120, 0.150], m3 = D[0] + D[1] / 2, col3 = [19, 21, 58];        // stepped tower with a glowing crown
+      neonGlow(c, 0.190, 0.31, 0.16, [110, 214, 224], 0.26); neonGlow(c, 0.190, 0.36, 0.09, [255, 186, 104], 0.40);
+      { const o = flat(0.190, 0.292), at = (dx, dy) => [o[0] + dx, o[1] + dy], dome = [], g = c.createRadialGradient(o[0] + 0.016, o[1] + 0.022, 0.004, o[0], o[1], 0.058); g.addColorStop(0, rgb([176, 240, 240])); g.addColorStop(0.45, rgb([92, 178, 196])); g.addColorStop(1, rgb([24, 58, 96]));
+        disc(c, o[0], o[1] + 0.001, 0.056, rgb([120, 208, 214]), 0.0050); for (let i = 0; i <= 24; i++) { const a = Math.PI * i / 24; dome.push(at(0.050 * Math.cos(a), 0.050 * Math.pow(Math.sin(a), 0.75))); } poly(c, dome, g);
+        for (let i = -4; i <= 4; i++) { const rib = []; for (let k = 0; k <= 10; k++) { const a = Math.PI / 2 * k / 10; rib.push(at(0.050 * Math.sin(i * 0.36) * Math.cos(a), 0.049 * Math.pow(Math.sin(a), 0.75))); } line(c, rib, 0.0014, rgb([22, 48, 88], 0.8)); }
+        const bar = (w, y0, y1, a, b) => { const q = c.createLinearGradient(o[0] - w, 0, o[0] + w, 0); q.addColorStop(0, rgb(b)); q.addColorStop(0.62, rgb(a)); q.addColorStop(1, rgb(b)); poly(c, [at(-w, y0), at(w, y0), at(w, y1), at(-w, y1)], q); };
+        bar(0.013, 0.044, 0.056, [255, 214, 140], [196, 122, 70]); bar(0.0075, 0.056, 0.070, [255, 196, 112], [184, 106, 60]); poly(c, [at(-0.0042, 0.070), at(0.0042, 0.070), at(0, 0.130)], rgb([255, 186, 104])); }
+      tower(D[0], D[1], 0.262, col3, { haze: 0.55, foot: [104, 60, 160], d: 0.16, shade: 0 });
+      for (let i = 0; i < 9; i++) { const x = D[0] + 0.012 + i * 0.0145; slab(c, x, -0.2, x + 0.0036, 0.250, rgb([8, 9, 32], 0.8)); if (i < 8) for (let y = 0.238; y > -0.1; y -= 0.0125) if (r() < 0.46) slab(c, x + 0.0056, y, x + 0.0120, y + 0.0070, rgb(pick(r, LIT), 0.35 + r() * 0.5)); }
+      poly(c, [flat(D[0] - 0.004, 0.258), flat(D[0] - 0.004, 0.266), back(D[0] - 0.004, 0.266, 0.16), back(D[0] - 0.004, 0.258, 0.16)], rgb([150, 104, 74])); slab(c, D[0] - 0.004, 0.258, D[0] + D[1] + 0.004, 0.266, rgb([255, 206, 128])); tower(D[0] + 0.008, D[1] - 0.016, 0.290, [28, 31, 70], { d: 0.142, base: 0.266, haze: 0, shade: 0 }); for (let i = 0; i < 11; i++) slab(c, D[0] + 0.014 + i * 0.0115, 0.268, D[0] + 0.0195 + i * 0.0115, 0.284, rgb([255, 214, 140], 0.9));
+
+
+      // ---- middle distance
+      const MID = [[-0.70, 0.125, 0.345], [-0.560, 0.100, 0.200], [-0.265, 0.095, 0.165], [-0.155, 0.080, 0.095], [-0.060, 0.085, 0.150], [0.290, 0.070, 0.145], [0.565, 0.090, 0.215], [0.700, 0.105, 0.325]].map(([x, w, top]) => ({ x, w, top, s: 1, d: w * 1.15 }));
+      MID.push(...ring(0.70, () => ({ w: 0.10 + r() * 0.05, top: 0.13 + r() * 0.22, gap: 0.015 + r() * 0.05 })));
+      for (const b of MID.sort(outside)) {
+        const special = b.x === -0.70, sign = b.x === 0.700;
+        block(b.x, b.w, b.top, mix([15, 16, 46], [12, 13, 38], r()), { haze: 0.40, s: b.s, d: b.d, cw: 0.0150, ch: 0.0185, fill: 0.56, chance: 0.42, a: 0.85, low: -0.12 }, special ? 0.5 : sign ? 0.95 : r());
+        if (special) { const x = b.x; slab(c, x + 0.014, 0.262, x + 0.090, 0.304, rgb([9, 10, 32])); for (let i = 0; i < 6; i++) slab(c, x + 0.022 + i * 0.0105, 0.270, x + 0.029 + i * 0.0105, 0.296, rgb([255, 196, 116], 0.95)); neonGlow(c, x + 0.05, 0.283, 0.07, [255, 180, 96], 0.25); mast(x + b.w * 0.5, 0.345, 0.075, 0.0028, [15, 16, 46]); beacons.push(flat(x + b.w * 0.5, 0.421)); }
+        if (sign) neonText(c, 'JAZZ', b.x + b.w / 2, b.top + 0.014, 0.0190, NEON.pink);
+      }
+      mist(-0.12, 0.10, [90, 54, 160], 0.17); street(0.10, -0.05, 0.26, 0.24, 0.40);
+    },
+    near(c, r) {
+      const { back, mast, block, ring, outside, mist, street } = this.kit(c, r);
+      // ---- closer blocks, darker, with a few neon signs
+      const CLOSE = [[-0.770, 0.13, 0.030], [-0.610, 0.14, 0.135], [-0.440, 0.11, 0.020], [-0.310, 0.13, 0.070], [-0.165, 0.10, -0.010], [0.255, 0.105, 0.055], [0.385, 0.12, 0.100], [0.508, 0.12, 0.108], [0.700, 0.13, 0.125]].map(([x, w, top]) => ({ x, w, top, s: 1, d: w * 1.2 }));
+      CLOSE.push(...ring(0.72, () => ({ w: 0.12 + r() * 0.04, top: 0.01 + r() * 0.14, gap: 0.01 + r() * 0.05 })));
+      for (const b of CLOSE.sort(outside)) {
+        block(b.x, b.w, b.top, mix([8, 9, 30], [10, 11, 34], r()), { haze: 0.24, s: b.s, d: b.d, cw: 0.0215, ch: 0.0265, fill: 0.55, chance: 0.27, a: 0.95 }, r());
+        if (b.x === 0.508) neonText(c, 'HOTEL', 0.566, 0.126, 0.0175, NEON.cyan);
+        if (b.x === -0.310) neonHeart(c, -0.232, 0.044, 0.0125, NEON.pink);
+        if (b.x === 0.255) { neonGlow(c, 0.262, 0.0, 0.07, NEON.pink, 0.30); slab(c, 0.258, -0.028, 0.264, 0.030, rgb(mix(NEON.pink, [255, 255, 255], 0.35))); }
+        if (b.x === -0.610) { const p = flat(-0.545, 0.100); neonGlow(c, -0.545, 0.100, 0.06, NEON.cyan, 0.35); c.beginPath(); c.ellipse(p[0], p[1], 0.0095, 0.0095, 0, 0, TAU); c.lineWidth = 0.0028; c.strokeStyle = rgb([176, 244, 250]); c.stroke(); }
+      }
+      mist(-0.16, 0.02, [84, 48, 150], 0.09); street(0.09, -0.08, 0.17, 0.13, 0.32);
+
+      // ---- nearest roofs, almost black
+      const FRONT = [[-1.060, 0.27, 0.235], [-0.765, 0.17, 0.050], [-0.590, 0.12, -0.020], [-0.455, 0.18, 0.035], [-0.255, 0.12, -0.034], [0.300, 0.14, 0.006], [0.460, 0.18, 0.050], [0.660, 0.11, -0.012], [0.835, 0.30, 0.275]].map(([x, w, top]) => ({ x, w, top, s: 1, d: w * 1.1 }));
+      FRONT.push(...ring(0.90, () => ({ w: 0.17 + r() * 0.05, top: r() * 0.13 - 0.045, gap: 0.03 + r() * 0.05 })));
+      const metal = [7, 9, 30];
+      for (const b of FRONT.sort(outside)) {
+        const fence = r() < 0.75, trim = ({ x, w, top, d, s, xe }) => {           // a stone ledge and a railing that turn the corner
+          if (xe !== null) for (const [y0, y1, col] of [[-0.013, -0.009, [14, 15, 42]], [-0.005, 0.004, [4, 5, 20]]]) poly(c, [flat(xe, top + y0 * s), flat(xe, top + y1 * s), back(xe, top + y1 * s, d), back(xe, top + y0 * s, d)], rgb(col));
+          slab(c, x - 0.005 * s, top - 0.004 * s, x + w + 0.005 * s, top + 0.004 * s, rgb([6, 7, 27])); slab(c, x - 0.003 * s, top - 0.013 * s, x + w + 0.003 * s, top - 0.009 * s, rgb([20, 22, 58]));
+          if (!fence) return;
+          for (let i = 0; i <= 9; i++) mast(x + w * i / 9, top, 0.015 * s, 0.0012, metal); line(c, [flat(x, top + 0.015 * s), flat(x + w, top + 0.015 * s)], 0.0014, rgb(metal));
+          if (xe !== null) { for (let i = 1; i <= 7; i++) line(c, [back(xe, top, d * i / 7), back(xe, top + 0.015 * s, d * i / 7)], 0.0011, rgb(metal)); line(c, [flat(xe, top + 0.015 * s), back(xe, top + 0.015 * s, d)], 0.0013, rgb(metal)); }
+        };
+        block(b.x, b.w, b.top, mix([4, 5, 18], [6, 7, 23], r()), { haze: 0.06, s: b.s, d: b.d, cw: 0.034, ch: 0.043, fill: 0.50, chance: 0.27, a: 1, framed: 1, low: -0.3, trim }, 0.24 + r() * 0.56);
+      }
     },
     front(c, r) {
-      const arc = (y, x0 = -L, x1 = L) => { const p = []; for (let x = x0; x <= x1 + 1e-6; x += 0.02) p.push([x, y * Math.cos(Math.min(1.2, Math.abs(x)) * 0.8)]); return p; };
-      const at = (x, y) => y * Math.cos(Math.min(1.2, Math.abs(x)) * 0.8);
-      poly(c, [...arc(-0.150), [L, BOTTOM], [-L, BOTTOM]], fade(c, -0.15, -0.46, rgb([44, 36, 50]), rgb([26, 22, 34])));
-      for (let i = 0; i < 900; i++) disc(c, (r() * 2 - 1) * L, -0.17 - r() * 0.29, 0.001 + r() * 0.0015, rgb([84, 70, 86], 0.25));
-      line(c, arc(-0.147), 0.012, rgb([62, 52, 68])); line(c, arc(-0.155), 0.004, rgb([20, 17, 27]));
-      for (let x = -L; x < L; x += 0.0165) line(c, [[x, at(x, -0.146)], [x, at(x, -0.066)]], 0.0016, rgb([25, 22, 34]));
-      for (let x = -1.65; x < L; x += 0.165) line(c, [[x, at(x, -0.146)], [x, at(x, -0.060)]], 0.0062, rgb([31, 27, 40]));
-      line(c, arc(-0.062), 0.0085, rgb([50, 42, 56])); line(c, arc(-0.0595), 0.002, rgb([106, 84, 88]));
-      const dark = rgb([18, 15, 23]);                          // tank, vents and stair door at the sides
-      poly(c, [[0.93, -0.3], [1.19, -0.3], [1.19, 0.13], [0.93, 0.13]], rgb([25, 21, 32])); poly(c, [[0.915, 0.13], [1.205, 0.13], [1.205, 0.145], [0.915, 0.145]], dark);
-      poly(c, [[1.0, -0.3], [1.1, -0.3], [1.1, 0.03], [1.0, 0.03]], rgb([42, 32, 39])); glow(c, 1.05, 0.065, 0.16, [255, 180, 96], 0.5); disc(c, 1.05, 0.065, 0.010, rgb([255, 226, 170]));
-      for (const x of [-1.17, -1.06, -0.95]) line(c, [[x, -0.3], [x + (-1.06 - x) * 0.12, 0.10]], 0.008, dark);
-      line(c, [[-1.17, -0.13], [-0.96, 0.06]], 0.004, dark); line(c, [[-0.95, -0.13], [-1.16, 0.06]], 0.004, dark);
-      for (let i = 0; i < 14; i++) { c.fillStyle = rgb(mix([42, 31, 36], [27, 21, 29], Math.abs(i - 5) / 9)); c.fillRect(-1.19 + i * 0.0186, 0.10, 0.018, 0.20); }
-      poly(c, [[-1.205, 0.30], [-0.915, 0.30], [-1.06, 0.40]], rgb([24, 19, 28]));
-      for (const x of [-0.80, 0.80]) { line(c, [[x, -0.4], [x, 0.275]], 0.0095, rgb([26, 22, 33])); disc(c, x, 0.28, 0.009, rgb([60, 48, 58])); }
-      for (const s of this.strings()) { line(c, s, 0.0018, rgb([18, 16, 24])); }
-      for (const b of this.bulbs()) { glow(c, b[0], b[1], 0.042, [255, 182, 92], 0.40); disc(c, b[0], b[1], 0.0052, rgb([255, 226, 164])); }
-      const wood = [112, 78, 66], edge = rgb([36, 26, 32]);     // two chairs facing the city, a table between
-      glow(c, -0.12, -0.10, 0.22, [255, 170, 84], 0.20);
-      line(c, [[-0.12, -0.30], [-0.12, -0.135]], 0.009, edge);
-      disc(c, -0.12, -0.137, 0.060, edge, 0.013); disc(c, -0.12, -0.132, 0.060, rgb([96, 68, 60]), 0.011);
-      for (const x of [-0.150, -0.092]) { line(c, [[x, -0.130], [x, -0.108]], 0.0017, rgb([170, 160, 176])); poly(c, [[x - 0.0068, -0.082], [x + 0.0068, -0.082], [x + 0.004, -0.109], [x - 0.004, -0.109]], rgb([220, 180, 128], 0.85)); }
-      poly(c, [[-0.1265, -0.128], [-0.1155, -0.128], [-0.1155, -0.110], [-0.1265, -0.110]], rgb([236, 220, 190])); disc(c, -0.121, -0.102, 0.0034, rgb([255, 226, 140]), 0.0075);
-      chair(c, -0.285, -0.255, 0.235, wood, edge); chair(c, 0.045, -0.255, 0.235, wood, edge);
-      for (const x of [-0.62, 0.50]) { poly(c, [[x - 0.045, -0.36], [x + 0.045, -0.36], [x + 0.058, -0.25], [x - 0.058, -0.25]], rgb([64, 46, 48])); for (let i = 0; i < 90; i++) leaf(c, x + (r() - 0.5) * 0.12, -0.235 + Math.pow(r(), 1.3) * 0.13, 0.016 + r() * 0.010, Math.PI / 2 + (r() - 0.5) * 2.4, mix([14, 32, 27], [34, 60, 42], r())); for (let i = 0; i < 9; i++) rose(c, r, x + (r() - 0.5) * 0.13, -0.20 + r() * 0.10, 0.010 + r() * 0.005, pick(r, ROSES)); }
+      c.translate(0, 0.05);
+      const at = (x, y) => y * Math.cos(Math.min(1.25, Math.abs(x)) * 0.85), arc = (y, x0 = -L, x1 = L) => { const p = []; for (let i = 0; i <= 120; i++) { const x = x0 + (x1 - x0) * i / 120; p.push([x, at(x, y)]); } return p; };
+      const band = (a, b, fill) => poly(c, [...arc(a), ...arc(b).reverse()], fill), warm = [255, 184, 104];
+      // glass rail behind the counter
+      band(-0.074, -0.11, 'rgba(150,170,220,0.07)'); line(c, arc(-0.073), 0.0042, rgb([22, 22, 48])); line(c, arc(-0.0715), 0.0011, rgb([104, 96, 150]));
+      for (let x = -1.62; x < L; x += 0.36) line(c, [[x, at(x, -0.073)], [x, at(x, -0.115)]], 0.007, rgb([16, 16, 38]));
+      // counter: stone top, lit edge, warm wall beneath
+      band(-0.128, -0.40, fade(c, -0.12, -0.30, rgb([52, 34, 58]), rgb([12, 11, 28])));
+      for (let i = 0; i < 74; i++) { const x = -1.66 + i * 0.045; line(c, [[x, at(x, -0.13)], [x, at(x, -0.40)]], 0.003, rgb([22, 17, 38], 0.7)); }
+      for (let i = 0; i < 60; i++) glow(c, (i / 59 * 2 - 1) * L, at((i / 59 * 2 - 1) * L, -0.138), 0.050, warm, 0.11);
+      for (let x = -1.55; x < L; x += 0.31) poly(c, [[x - 0.010, at(x, -0.126)], [x + 0.010, at(x, -0.126)], [x + 0.012, at(x, -0.42)], [x - 0.012, at(x, -0.42)]], rgb([20, 16, 34]));
+      band(-0.098, -0.128, fade(c, -0.09, -0.128, rgb([25, 24, 52]), rgb([42, 38, 68])));
+      for (let i = 0; i < 1500; i++) { const x = (r() * 2 - 1) * L, y = -0.1 - r() * 0.026; disc(c, x, at(x, y), 0.0006 + r() * 0.0018, rgb(r() < 0.5 ? [92, 86, 130] : [14, 14, 32], 0.28), 0.0007); }
+      line(c, arc(-0.098), 0.0014, rgb([84, 78, 128])); band(-0.128, -0.139, rgb([22, 19, 40])); line(c, arc(-0.128), 0.0016, rgb([96, 82, 124])); line(c, arc(-0.140), 0.0024, rgb([255, 214, 146]));
+      band(-0.40, -0.56, rgb([10, 10, 24]));
+      // two stools for the two of you
+      for (const x of [-0.300, -0.060]) {
+        const y = -0.166;
+        for (const q of [-1, -0.45, 0.45, 1]) line(c, [[x + q * 0.034, y - 0.01], [x + q * 0.052, y - 0.27]], 0.009, rgb(Math.abs(q) === 1 ? [48, 32, 50] : [28, 21, 38]));
+        c.beginPath(); c.ellipse(x, y - 0.15, 0.046, 0.010, 0, 0, TAU); c.lineWidth = 0.004; c.strokeStyle = rgb([120, 96, 84]); c.stroke();
+        disc(c, x, y - 0.013, 0.053, rgb([36, 24, 42]), 0.016); disc(c, x, y - 0.004, 0.056, rgb([66, 34, 56]), 0.018);
+        const g = c.createRadialGradient(x - 0.014, y + 0.008, 0.002, x, y, 0.056); g.addColorStop(0, rgb([158, 84, 98])); g.addColorStop(0.6, rgb([112, 56, 76])); g.addColorStop(1, rgb([66, 34, 56]));
+        c.save(); c.translate(x, y); c.scale(1, 0.3); c.translate(-x, -y); disc(c, x, y + 0.012, 0.054, g); c.restore();
+      }
+      // candle and two glasses between them
+      const X = -0.18, Y = at(X, -0.112);
+      glow(c, X, Y + 0.02, 0.15, [255, 170, 84], 0.34);
+      for (const s of [-1, 1]) {
+        const x = X + s * 0.040; disc(c, x, Y, 0.0088, rgb([206, 176, 160], 0.5), 0.0022); line(c, [[x, Y], [x, Y + 0.021]], 0.0014, rgb([226, 206, 200], 0.85));
+        poly(c, [[x - 0.0062, Y + 0.052], [x + 0.0062, Y + 0.052], [x + 0.0052, Y + 0.030], [x + 0.0012, Y + 0.021], [x - 0.0012, Y + 0.021], [x - 0.0052, Y + 0.030]], 'rgba(226,214,224,0.24)');
+        poly(c, [[x - 0.0058, Y + 0.044], [x + 0.0058, Y + 0.044], [x + 0.0050, Y + 0.030], [x + 0.0012, Y + 0.0215], [x - 0.0012, Y + 0.0215], [x - 0.0050, Y + 0.030]], rgb([246, 196, 104], 0.88));
+        for (let i = 0; i < 8; i++) disc(c, x + (r() - 0.5) * 0.007, Y + 0.027 + r() * 0.015, 0.0005, rgb([255, 244, 208])); line(c, [[x - 0.0044, Y + 0.049], [x - 0.0040, Y + 0.032]], 0.0008, rgb([255, 248, 236], 0.8));
+      }
+      poly(c, [[X - 0.0105, Y - 0.001], [X + 0.0105, Y - 0.001], [X + 0.0115, Y + 0.022], [X - 0.0115, Y + 0.022]], 'rgba(255,196,120,0.30)'); poly(c, [[X - 0.007, Y], [X + 0.007, Y], [X + 0.007, Y + 0.013], [X - 0.007, Y + 0.013]], rgb([255, 222, 170]));
+      disc(c, X, Y + 0.021, 0.0030, rgb([255, 190, 90]), 0.0078); disc(c, X, Y + 0.019, 0.0016, rgb([255, 250, 224]), 0.0045);
+      // roses at both ends of the counter
+      for (const [x, k] of [[-0.70, 1], [0.60, 1], [-1.3, 1.1], [1.25, 1.1]]) {
+        const y = at(x, -0.118); poly(c, [[x - 0.050 * k, y - 0.004], [x + 0.050 * k, y - 0.004], [x + 0.062 * k, y + 0.052], [x - 0.062 * k, y + 0.052]], fade(c, y + 0.05, y, rgb([52, 40, 66]), rgb([24, 20, 40]))); line(c, [[x - 0.064 * k, y + 0.052], [x + 0.064 * k, y + 0.052]], 0.006, rgb([78, 60, 88]));
+        for (let i = 0; i < 120; i++) { const a = Math.PI * r(), d = Math.sqrt(r()); fineLeaf(c, x + Math.cos(a) * d * 0.080 * k, y + 0.050 + Math.sin(a) * d * 0.075 * k, 0.010 + r() * 0.007, a + (r() - 0.5) * 1.6, mix([14, 34, 27], [48, 80, 50], r())); }
+        const heads = []; for (let i = 0; i < 160 && heads.length < 17; i++) { const a = Math.PI * r(), d = Math.sqrt(r()), p = [x + Math.cos(a) * d * 0.078 * k, y + 0.055 + Math.sin(a) * d * 0.072 * k, 0.013 + r() * 0.008]; if (heads.every(q => Math.hypot(q[0] - p[0], q[1] - p[1]) > (q[2] + p[2]) * 0.82)) heads.push(p); }
+        heads.sort((a, b) => b[1] - a[1]).forEach(p => fineRose(c, r, p[0], p[1], p[2], pick(r, ROSES)));
+      }
     },
-    strings() { const hang = (x0, y0, x1, y1, sag) => { const p = []; for (let i = 0; i <= 40; i++) { const u = i / 40; p.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u - sag * 4 * u * (1 - u)]); } return p; }; return [hang(-0.80, 0.27, 0.80, 0.27, 0.235), hang(-1.06, 0.38, -0.80, 0.27, 0.05), hang(0.80, 0.27, 1.06, 0.145, 0.04), hang(-1.65, 0.33, -1.06, 0.38, 0.12), hang(1.06, 0.145, 1.65, 0.33, 0.1)]; },
-    bulbs() { return this.strings().flatMap(s => s.filter((_, i) => i % (Math.abs(s[40][0] - s[0][0]) > 1 ? 2 : 7) === 1).map(p => [p[0], p[1] - 0.007])); },
-    lights() { return [...this.beacons.map((b, i) => [b[0], b[1], [1, 0.10, 0.07], 1.1, 0.013, 2 + i % 3 * 0.3]), ...this.bulbs().map((b, i) => [b[0], b[1], [1, 0.66, 0.3], 0.30, 0.017, i % 4 === 0 ? 1 : 0]), [-0.121, -0.102, [1, 0.62, 0.25], 0.5, 0.05, 1]]; }, motes: null
+    lights() { return [...this.beacons.map((b, i) => [b[0], b[1], [1, 0.10, 0.07], 1.0, 0.010, 2 + i % 3 * 0.3, 0.055]), [-0.18, -0.036, [1, 0.62, 0.25], 0.42, 0.045, 1, 0.17]]; },
+    motes: null
   };
 
   // ---- garden -------------------------------------------------------------
