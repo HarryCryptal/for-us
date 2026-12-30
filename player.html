@@ -16,7 +16,7 @@
 const sky = parent !== window && parent.skyPlayer;
 function onYouTubeIframeAPIReady() {
   const player = new YT.Player('spot', {
-    width: 1, height: 1,
+    width: 200, height: 200,
     playerVars: { controls: 0, disablekb: 1, playsinline: 1, rel: 0, fs: 0, origin: location.origin },
     events: {
       onReady: () => sky.ready(player), onStateChange: e => sky.state(e.data), onError: e => sky.error(e.data), onAutoplayBlocked: () => sky.blocked()
