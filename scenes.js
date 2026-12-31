@@ -93,16 +93,67 @@ window.SkyScenes = (() => {
   }
 
   // ---- lake ---------------------------------------------------------------
+  // Smooth random ground, the same everywhere for the same seed.
+  function noise2(r) {
+    const p = Array.from({ length: 256 }, (_, i) => i); for (let i = 255; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+    const T = new Uint8Array(512).map((_, i) => p[i & 255]), G = Array.from({ length: 16 }, (_, i) => [Math.cos(i / 16 * TAU), Math.sin(i / 16 * TAU)]), s = t => t * t * t * (t * (t * 6 - 15) + 10);
+    const at = (X, Z, x, z) => { const g = G[T[T[X & 255] + (Z & 255)] & 15]; return g[0] * x + g[1] * z; };
+    return (x, z) => { const X = Math.floor(x), Z = Math.floor(z), u = x - X, v = z - Z, a = s(u), b = s(v), p0 = at(X, Z, u, v), p1 = at(X + 1, Z, u - 1, v), q0 = at(X, Z + 1, u, v - 1), q1 = at(X + 1, Z + 1, u - 1, v - 1); return (p0 + (p1 - p0) * a + (q0 + (q1 - q0) * a - p0 - (p1 - p0) * a) * b) * 1.5; };
+  }
   const lake = {
-    label: 'lake', water: 1, lit: 2.4, stars: 1, low: [0.030, 0.042, 0.095], top: [0.006, 0.010, 0.030], haze: [0.050, 0.030, 0.055],
-    back(c, r) {
-      const far = peaks(r, 0.125, 0.048), mid = terrain(r, 0.066, 0.021, 0.62), hill = terrain(r, 0.034, 0.012, 0.6);
-      land(c, x => Math.max(0.02, far(x)), fade(c, 0.2, 0.0, rgb([25, 30, 58]), rgb([42, 43, 76])));
-      snowcaps(c, r, far, 0.10, rgb([66, 72, 114], 0.55));
-      land(c, x => Math.max(0.012, mid(x)), fade(c, 0.12, 0.0, rgb([17, 22, 43]), rgb([31, 34, 61])));
-      for (let x = -L; x < L; x += 0.0065) pine(c, r, x, hill(x) - 0.004, 0.012 + r() * 0.013, [14, 20, 36]);
-      land(c, x => Math.max(0.006, hill(x)), rgb([13, 18, 33]));
-      for (let i = 0; i < 9; i++) { const x = (r() * 2 - 1) * L; c.save(); c.translate(x, 0.02 + r() * 0.03); c.scale(1, 0.07); glow(c, 0, 0, 0.32, [110, 116, 168], 0.17); c.restore(); }
+    label: 'lake', water: 1, lit: 1.7, stars: 1, low: [0.030, 0.042, 0.095], top: [0.006, 0.010, 0.030], haze: [0.050, 0.030, 0.055],
+    layers: ['far', 'mid', 'near'], behind: 2, away: 44, raise: 15, slides: [0, 0.018, 0.045], frontSlide: 0.13,
+    // The mountains are real shapes: a height for every point of the ground, seen from the dock and lit by the moon
+    // from the left, so each ridge has a bright side and a side in shadow. Peaks: angle, distance, height, width.
+    PEAKS: [[-0.09, 7.0, 2.10, 1.75], [0.27, 7.6, 1.62, 1.35], [-0.46, 7.8, 1.66, 1.40], [0.62, 7.4, 1.50, 1.45], [-0.80, 7.4, 1.62, 1.50], [0.96, 7.4, 1.75, 1.55], [-1.18, 7.4, 1.85, 1.60], [1.32, 7.2, 1.55, 1.50], [-1.56, 7.2, 1.55, 1.55], [1.68, 7.2, 1.70, 1.50], [0.10, 9.2, 1.75, 1.7], [0.45, 9.4, 1.80, 1.7], [-0.28, 9.4, 1.70, 1.6], [-0.63, 9.4, 1.95, 1.8], [0.79, 9.4, 1.85, 1.7], [-0.99, 9.4, 1.80, 1.7], [1.14, 9.2, 1.75, 1.7], [-1.37, 9.2, 1.85, 1.7], [1.50, 9.2, 1.80, 1.7]],
+    *far(c, r) {
+      const n = noise2(r), P = this.PEAKS.map(([a, d, h, w]) => [Math.sin(a) * d, Math.cos(a) * d, h, w, r() * TAU]);
+      const height = (X, Z) => {
+        const wx = X + 0.30 * n(X * 0.8 + 7, Z * 0.8) + 0.07 * n(X * 2.6, Z * 2.6 + 5), wz = Z + 0.30 * n(X * 0.8, Z * 0.8 + 31) + 0.07 * n(X * 2.6 + 9, Z * 2.6); let e = 0, e2 = 0;
+        for (const [px, pz, h, w, o] of P) {              // each peak, with long spurs running down from its top
+          const dx = wx - px, dz = wz - pz, d = Math.hypot(dx, dz); if (d > w * 2.6) continue;
+          const a = Math.atan2(dz, dx), k = d / w, spur = Math.abs(Math.sin(a * 2.5 + o + 0.9 * n(d * 1.1 + o, 3))), v = h * Math.max(0, 1 - k * (0.50 + 0.30 * spur * Math.min(1, k * 2.5))) * Math.exp(-k * 0.42);
+          if (v > e) { e2 = e; e = v; } else if (v > e2) e2 = v;
+        }
+        e += 0.10 * e2;
+        let f = 1.15, amp = 0.30, s = 0, keep = 1; for (let i = 0; i < 6; i++) { const q = 1 - Math.min(1, Math.abs(n(wx * f + i * 17, wz * f - i * 9)) * 2.1), v = q * keep; s += (v - 0.45) * amp; keep = 0.35 + 0.65 * q; f *= 2.1; amp *= 0.43; }
+        return Math.max(0.02, e + s * (0.16 + 0.52 * Math.min(1, e)));
+      };
+      const W = 3400, Y1 = 0.42, HH = Math.round(Y1 * W / (2 * L)), N = 250, d0 = 3.6, d1 = 10.5, D = Array.from({ length: N }, (_, i) => d0 * Math.pow(d1 / d0, i / (N - 1)));
+      const step = 2 * L / W, cols = [], at = i => { const a = -L + (i + 0.5) * step, s = Math.sin(a), k = Math.cos(a), h = new Float32Array(N); for (let j = 0; j < N; j++) h[j] = height(s * D[j], k * D[j]); return h; };
+      const m = document.createElement('canvas'); m.width = W; m.height = HH; const q = m.getContext('2d'), im = q.createImageData(W, HH), px = im.data;
+      const night = [13, 16, 38], rock = [104, 106, 144], snow = [222, 230, 252], mist = [36, 40, 78];
+      let a = at(-1), b = at(0);
+      for (let i = 0; i < W; i++) {
+        if (i % 12 === 0) yield;
+        const e = at(i + 1), az = -L + (i + 0.5) * step, sa = Math.sin(az), ca = Math.cos(az); let top = 0, last = null;
+        for (let j = 1; j < N - 1; j++) {
+          const t = b[j] / D[j] * HH / Y1;
+          const side = (e[j] - a[j]) / (2 * step * D[j]), deep = (b[j + 1] - b[j - 1]) / (D[j + 1] - D[j - 1]);                  // slope across, and away from you
+          if (t <= top && !(j % 6 === 0)) { continue; }
+          const k = 1 / Math.sqrt(1 + side * side + deep * deep), sun = Math.max(0, (side * 0.88 + 0.36 + deep * 0.16) * k), H = b[j];
+          const grain = n(sa * D[j] * 9, ca * D[j] * 9), cover = Math.min(1, Math.max(0, (H - 0.72 - 0.34 * grain) * 2.4)) * Math.min(1, Math.max(0, (k - 0.50 + 0.12 * grain) * 5)), l = 0.04 + 1.45 * Math.pow(sun, 1.7);
+          let col = mix(night, mix(rock, snow, cover), Math.min(1, l * (0.62 + 0.18 * cover))); const gully = Math.min(1, Math.max(0, 0.5 + 6 * (2 * b[j] - a[j] - e[j]) / (step * D[j]) * 0.05)); col = col.map(v => v * (0.80 + 0.28 * gully));
+          col = mix(col, mist, Math.min(0.88, 0.80 * Math.exp(-H * 3.4) + Math.max(0, D[j] - 6.4) * 0.090));
+          if (t > top) { const y0 = Math.floor(top), y1 = Math.min(HH - 1, Math.floor(t)); for (let y = y0; y <= y1; y++) { const o = ((HH - 1 - y) * W + i) * 4, u = last ? Math.min(1, Math.max(0, (y - top) / Math.max(1, t - top))) : 1, v = last ? mix(last, col, u) : col, cov = y === y1 ? Math.max(t - y1, px[o + 3] / 255) : 1; px[o] = v[0]; px[o + 1] = v[1]; px[o + 2] = v[2]; px[o + 3] = 255 * cov; } top = t; }
+          last = col;
+        }
+        a = b; b = e;
+      }
+      q.putImageData(im, 0, 0);
+      c.save(); c.scale(1, -1); c.imageSmoothingQuality = 'high'; c.drawImage(m, -L, -Y1, 2 * L, Y1); c.restore();
+      c.fillStyle = rgb(mist); c.fillRect(-L, BOTTOM, 2 * L, 0.004 - BOTTOM);
+    },
+    *mid(c, r) {                                 // wooded hills at the mountains' feet, with mist lying between them
+      const fog = (y, a) => { for (let i = 0; i < 12; i++) { const x = (r() * 2 - 1) * L; c.save(); c.translate(x, y + r() * 0.022); c.scale(1, 0.075); glow(c, 0, 0, 0.36, [112, 120, 176], a); c.restore(); } };
+      for (const [base, amp, size, col, lift] of [[0.074, 0.018, 0.013, [27, 33, 62], [44, 52, 88]], [0.050, 0.014, 0.017, [20, 26, 48], [36, 46, 74]], [0.028, 0.010, 0.022, [13, 19, 34], [28, 40, 58]]]) {
+        const hill = terrain(r, base, amp, 0.6); fog(base + 0.012, 0.13);
+        for (const row of [0, -0.35, -0.8]) for (let x = -L, i = 0; x < L; x += size * 0.42, i++) { if (i % 60 === 0) yield; const y = hill(x) + row * size; if (y > 0) pine(c, r, x + (r() - 0.5) * size * 0.5, y - 0.004, size * (0.75 + r() * 0.7), mix(col, lift, r() * 0.55 * (1 + row * 0.6))); }
+        land(c, x => Math.max(0.004, hill(x) - size * 0.95), rgb(col));
+      }
+      fog(0.012, 0.16);
+    },
+    near(c, r) {
       const shore = terrain(r, 0.008, 0.003, 0.6), crowd = terrain(r, 0.5, 0.33, 0.7);
       for (let x = -L; x < L; x += 0.004 + r() * 0.013) {
         const k = crowd(x), cabin = Math.abs(x - 0.40) < 0.062;
@@ -135,7 +186,7 @@ window.SkyScenes = (() => {
         if (r() < 0.27) line(c, [[x + b * 0.74, y + h * 0.86], [x + b, y + h]], 0.0115, rgb([39, 27, 25]));
       }
     },
-    lights: () => [[0.387, 0.0225, [1, 0.62, 0.26], 0.55, 0.012, 0], [-0.019, -0.046, [1, 0.62, 0.26], 0.5, 0.05, 0]], motes: null
+    lights: () => [[0.387, 0.0225, [1, 0.62, 0.26], 0.55, 0.012, 0, 0.045], [-0.019, -0.046, [1, 0.62, 0.26], 0.5, 0.05, 0, 0.13]], motes: null
   };
 
   // ---- rooftop ------------------------------------------------------------
@@ -378,76 +429,450 @@ window.SkyScenes = (() => {
   };
 
   // ---- garden -------------------------------------------------------------
-  const ARCH = (() => { const p = []; for (let i = 0; i <= 26; i++) p.push([-0.70 + 0.012 * Math.sin(i), -0.42 + i / 26 * 0.88]); for (let i = 1; i < 60; i++) { const a = Math.PI * (1 - i / 60); p.push([0.70 * Math.cos(a), 0.46 + 0.47 * Math.sin(a)]); } for (let i = 26; i >= 0; i--) p.push([0.70 + 0.012 * Math.sin(i * 1.3), -0.42 + i / 26 * 0.88]); return p; })();
+  // A night garden in true perspective: X right, Y up, Z ahead, your eyes 1 unit
+  // above the ground. The lawn rises gently, so its far edge sits at RISE.
+  const RISE = 0.10, spot = (X, Y, Z) => [Math.atan2(X, Z), RISE + (Y - 1) / Math.hypot(X, Z)];
+  const DUSK = [7, 9, 32], LEVELS = [0.24, 0.38, 0.54, 0.74, 0.96];
+  const night = (col, l) => mix(DUSK, col, 0.14 + 0.84 * l).map((v, i) => v * (l > 0.6 ? [1.04, 0.98, 0.90][i] : [0.94, 0.98, 1.08][i]));
+  // Flowers are painted once each, petal by petal, in a few shapes and light levels, then planted by the hundred.
+  function florist() {
+    const made = {}, S = 52, V = 7;               // V different drawings of every flower, in every colour it comes in
+    const petal = (c, x, y, a, len, w, tip, inner, outer, vein) => {   // tip: 0 round, 1 pointed, 2 notched
+      c.save(); c.translate(x, y); c.rotate(a); const g = c.createLinearGradient(0, 0, len, 0); g.addColorStop(0, rgb(inner)); g.addColorStop(0.55, rgb(mix(inner, outer, 0.7))); g.addColorStop(1, rgb(outer));
+      c.beginPath(); c.moveTo(0, 0);
+      if (tip === 1) { c.bezierCurveTo(len * 0.25, w, len * 0.72, w * 0.8, len, 0); c.bezierCurveTo(len * 0.72, -w * 0.8, len * 0.25, -w, 0, 0); }
+      else { c.bezierCurveTo(len * 0.2, w * 0.9, len * 0.95, w * 1.5, len, w * 0.3); if (tip === 2) c.lineTo(len * 0.88, 0); c.lineTo(len, -w * 0.3); c.bezierCurveTo(len * 0.95, -w * 1.5, len * 0.2, -w * 0.9, 0, 0); }
+      c.fillStyle = g; c.fill(); if (vein) line(c, [[len * 0.15, 0], [len * 0.8, 0]], 0.014, rgb(inner, 0.5)); c.lineWidth = 0.010; c.strokeStyle = rgb(mix(inner, [0, 0, 20], 0.4), 0.45); c.stroke(); c.restore();
+    };
+    const stamens = (c, r, n, R, m, col = [255, 206, 90]) => { for (let i = 0; i < m; i++) { const a = r() * TAU, d = R * Math.sqrt(r()); disc(c, Math.cos(a) * d, Math.sin(a) * d, 0.028, rgb(n(mix(col, [160, 90, 20], r() * 0.5)))); } };
+    const paint = {
+      leaves(c, r, n, _, v) { for (let i = 0; i < 15; i++) { const a = r() * TAU, d = r() * 0.42; fineLeaf(c, Math.cos(a) * d, Math.sin(a) * d, 0.22 + r() * 0.14, a + (r() - 0.5) * 0.9, n(mix([[26, 62, 44], [22, 58, 54], [44, 70, 38], [30, 74, 46], [38, 58, 52], [24, 66, 40], [54, 76, 44]][v], [[62, 104, 62], [64, 110, 92], [104, 122, 62], [76, 124, 70], [84, 110, 88], [58, 112, 60], [120, 130, 78]][v], r()))); } },
+      broad(c, r, n) { for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + r() * 0.5; fineLeaf(c, Math.cos(a) * 0.12, Math.sin(a) * 0.12, 0.36 + r() * 0.08, a, n(mix([30, 74, 50], [58, 108, 66], r()))); } },
+      rose(c, r, n, col, v) {
+        const dk = mix(col, [60, 0, 40], 0.5), lt = mix(col, [255, 240, 226], 0.4);
+        if (v < 3) return fineRose(c, r, 0, 0, 0.74 + v * 0.07, n(col));
+        if (v < 5) {                              // blown open, stamens showing
+          for (const [R, m, w] of [[0.90, 6, 0.40], [0.66, 5, 0.32], [0.42, 5, 0.22]]) { const a0 = r() * TAU; for (let i = 0; i < m; i++) petal(c, 0, 0, a0 + (i + r() * 0.3) / m * TAU, R * (0.88 + r() * 0.2), w, v === 4 ? 2 : 0, n(dk), n(mix(col, lt, r() * 0.9))); }
+          return stamens(c, r, n, 0.17, 22);
+        }
+        for (const [x, y, k, a] of v === 5 ? [[0, 0, 1, 0.1]] : [[-0.34, 0.12, 0.66, 0.4], [0.32, -0.10, 0.74, -0.3]]) {      // cups seen from the side, and buds
+          c.save(); c.translate(x, y); c.rotate(a); c.scale(k, k);
+          for (const q of [-0.5, 0.5, 0]) petal(c, q * 0.4, -0.55, Math.PI / 2 - q * 0.5, 1.12, 0.42, 0, n(dk), n(q ? mix(col, dk, 0.3) : col));
+          for (const q of [-1, 1]) petal(c, q * 0.08, -0.60, Math.PI / 2 - q * 0.62, 0.98, 0.34, 0, n(dk), n(lt));
+          for (let i = 0; i < 4; i++) petal(c, 0, -0.62, Math.PI / 2 + (i - 1.5) * 0.7, 0.42, 0.09, 1, n([36, 74, 48]), n([70, 112, 66])); c.restore();
+        }
+      },
+      peony(c, r, n, col, v) {                   // a big ruffled ball, no two petals the same
+        for (let ring = 0; ring < 6; ring++) { const m = 9 - ring, R = 0.92 - ring * 0.135, a0 = r() * TAU; for (let i = 0; i < m; i++) { const a = a0 + (i + r() * 0.5) / m * TAU, k = R * (0.82 + r() * 0.3); petal(c, 0, 0, a, k, 0.20 + r() * 0.13, r() < 0.5 ? 2 : 0, n(mix(col, [90, 0, 60], 0.46)), n(mix(col, [255, 236, 240], 0.12 + 0.5 * r() * (0.5 + 0.5 * Math.sin(a))))); } }
+        if (v % 3 === 0) stamens(c, r, n, 0.16, 20); else for (let i = 0; i < 9; i++) petal(c, (r() - 0.5) * 0.2, (r() - 0.5) * 0.2, r() * TAU, 0.20, 0.09, 2, n(mix(col, [90, 0, 60], 0.35)), n(mix(col, [255, 240, 240], 0.35)));
+      },
+      dahlia(c, r, n, col, v) { const m = [70, 46, 90, 60, 38, 80, 54][v], tip = mix(col, v % 2 ? [255, 244, 226] : [255, 220, 120], 0.55); for (let i = m; i > 0; i--) { const d = Math.sqrt(i / m), a = i * 2.39996 + r() * 0.12; petal(c, Math.cos(a) * d * 0.42, Math.sin(a) * d * 0.42, a, 0.16 + 0.36 * d, 0.055 + 0.075 * d * (v % 3 ? 1 : 0.7), 1, n(mix(col, [50, 0, 40], 0.5)), n(mix(mix(col, [70, 0, 40], 0.35 * (1 - d)), tip, 0.35 * d + 0.12 * Math.sin(a)))); } },
+      cosmos(c, r, n, col, v) { const m = [8, 7, 8, 9, 8, 6, 8][v], a0 = r() * TAU; for (let i = 0; i < m; i++) petal(c, 0, 0, a0 + (i + (r() - 0.5) * 0.25) / m * TAU, 0.80 + r() * 0.14, 0.24 + r() * 0.05, 2, n(mix(col, [130, 0, 90], 0.42)), n(mix(col, [255, 240, 250], r() * 0.35)), true); disc(c, 0, 0, 0.17, rgb(n([190, 120, 30]))); stamens(c, r, n, 0.16, 20, [255, 214, 90]); },
+      anemone(c, r, n, col, v) { const m = [6, 7, 5, 8, 6, 9, 6][v]; for (const R of [0.90, 0.72]) { const a0 = r() * TAU; for (let i = 0; i < m; i++) petal(c, 0, 0, a0 + i / m * TAU + r() * 0.2, R * (0.9 + r() * 0.12), 0.30, 0, n(mix(col, [250, 246, 255], R > 0.8 ? 0.05 : 0.55)), n(mix(col, [20, 0, 60], r() * 0.22)), true); } disc(c, 0, 0, 0.19, rgb(n([30, 22, 50]))); for (let i = 0; i < 18; i++) { const a = i / 18 * TAU; disc(c, Math.cos(a) * 0.27, Math.sin(a) * 0.27, 0.026, rgb(n([44, 32, 66]))); } },
+      lily(c, r, n, col, v) {                     // six long curling petals, freckled, with rust-coloured anthers
+        const a0 = r() * TAU, pale = [255, 240, 240]; for (let k = 0; k < 6; k++) { const i = [0, 2, 4, 1, 3, 5][k], a = a0 + i / 6 * TAU + (r() - 0.5) * 0.14, len = 0.94 - (k < 3 ? 0 : 0.04); petal(c, 0, 0, a, len, k < 3 ? 0.20 : 0.27, 1, n(mix(col, [110, 0, 60], 0.28)), n(mix(col, pale, 0.62)), true); if (v % 3) for (let j = 0; j < 7; j++) { const d = 0.22 + r() * 0.34, w = (r() - 0.5) * 0.16; disc(c, Math.cos(a) * d - Math.sin(a) * w, Math.sin(a) * d + Math.cos(a) * w, 0.018, rgb(n([130, 14, 70]))); } }
+        for (let i = 0; i < 6; i++) { const a = a0 + (i + 0.5) / 6 * TAU, x = Math.cos(a) * 0.36, y = Math.sin(a) * 0.36 + 0.06; line(c, [[0, 0], [x, y]], 0.018, rgb(n([214, 232, 170]))); disc(c, x, y, 0.060, rgb(n([170, 76, 30])), 0.026, a + 1.2); }
+      },
+      phlox(c, r, n, col, v) { const m = 14 + v * 2; for (let i = m; i > 0; i--) { const a = i * 2.4 + r() * 0.4, d = 0.70 * Math.sqrt((i - 0.6) / m), x = Math.cos(a) * d, y = Math.sin(a) * d * 0.86, s = 0.22 + r() * 0.06, a0 = r() * TAU, t = mix(col, [255, 246, 255], r() * 0.4); for (let j = 0; j < 5; j++) petal(c, x, y, a0 + j / 5 * TAU, s, s * 0.40, 0, n(mix(t, [120, 0, 90], 0.35)), n(t)); disc(c, x, y, s * 0.13, rgb(n([255, 240, 200]))); } },
+      hydrangea(c, r, n, col, v) {               // mopheads of four-petalled flowers; some are cones, some flat lacecaps
+        if (v === 5) c.scale(0.80, 1.06); if (v === 2) c.scale(1.08, 0.80); if (v === 3) c.scale(0.92, 0.96);
+        const lace = v === 6; if (lace) { c.scale(1.05, 0.66); for (let i = 0; i < 130; i++) { const a = r() * TAU, d = Math.sqrt(r()) * 0.62; disc(c, Math.cos(a) * d, Math.sin(a) * d, 0.045, rgb(n(mix(col, pick(r, [[30, 14, 80], [190, 200, 255], [120, 90, 200]]), 0.5)))); } }
+        if (!lace) disc(c, 0, 0, 0.90, rgb(n(mix(col, [20, 10, 60], 0.62))));
+        const N = 46, all = []; for (let i = 0; i < N; i++) { const z = 1 - i / N * 0.96, q = Math.sqrt(1 - z * z), a = i * 2.39996; all.push([Math.cos(a) * q, Math.sin(a) * q, z]); }
+        for (const [x, y, z] of all.reverse()) {
+          if (lace && z > 0.42) continue;
+          const l = 0.30 + 0.70 * Math.max(0, x * 0.25 + y * 0.55 + z * 0.62) * (0.78 + 0.34 * r()), tint = mix(col, pick(r, [[244, 200, 255], [120, 140, 255], [220, 120, 220], col]), 0.34 * r()), s = 0.235 * (0.60 + 0.42 * z), a0 = r() * TAU, X = x * 0.84, Y = y * 0.84;
+          disc(c, X, Y - s * 0.12, s * 1.02, rgb(n(mix(col, [10, 4, 40], 0.78)), 0.75), s * 0.95);
+          for (let i = 0; i < 4; i++) {
+            const a = a0 + i / 4 * TAU, m = mix([24, 12, 66], tint, l), C = Math.cos(a), D = Math.sin(a), at = (u, v) => [X + (C * u - D * v) * s, Y + (D * u + C * v) * s], g = c.createLinearGradient(X, Y, X + C * s, Y + D * s);
+            g.addColorStop(0, rgb(n(mix(m, [30, 10, 80], 0.42)))); g.addColorStop(0.5, rgb(n(m))); g.addColorStop(1, rgb(n(mix(m, [250, 240, 255], 0.36 * l))));
+            const [p1, p2, p3, p4, p5] = [at(0.16, 0.50), at(0.74, 0.56), at(1.02, 0), at(0.74, -0.56), at(0.16, -0.50)];
+            c.beginPath(); c.moveTo(X, Y); c.bezierCurveTo(...p1, ...p2, ...p3); c.bezierCurveTo(...p4, ...p5, X, Y); c.fillStyle = g; c.fill();
+          }
+          disc(c, X, Y, s * 0.13, rgb(n(mix([236, 232, 206], tint, 0.25))));
+        }
+      },
+      blossom(c, r, n, col, v) {                    // papery three-petalled blossoms in a loose bunch
+        const N = [9, 5, 12, 3, 7, 10, 6][v]; for (let i = 0; i < N; i++) {
+          const a = i * 2.4 + r() * 1.4, d = 0.64 * Math.sqrt((i + 0.4) / N), x = Math.cos(a) * d, y = Math.sin(a) * d, s = 0.24 + r() * 0.16, a0 = r() * TAU, k = 0.72 + 0.28 * (y + 0.6), t = mix(col, r() < 0.5 ? [255, 196, 226] : [150, 24, 120], r() * 0.34);
+          for (let j = 0; j < 3; j++) {
+            c.save(); c.translate(x, y); c.rotate(a0 + j / 3 * TAU + (r() - 0.5) * 0.3); const g = c.createLinearGradient(0, 0, s * 1.15, 0); g.addColorStop(0, rgb(n(mix(t, [110, 10, 80], 0.45)))); g.addColorStop(0.55, rgb(n(t.map(v => v * k)))); g.addColorStop(1, rgb(n(mix(t, [255, 220, 240], 0.32))));
+            c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(s * 0.22, s * 0.56, s * 0.86, s * 0.50, s * 1.15, 0); c.bezierCurveTo(s * 0.86, -s * 0.50, s * 0.22, -s * 0.56, 0, 0); c.fillStyle = g; c.fill(); line(c, [[s * 0.12, 0], [s * 0.92, 0]], 0.016, rgb(n(mix(t, [120, 10, 84], 0.4)), 0.7)); c.restore();
+          }
+          disc(c, x, y, 0.045, rgb(n([255, 244, 206])));
+        }
+      },
+      marigold(c, r, n, col) { for (let ring = 0; ring < 4; ring++) for (let i = 0, m = 13 - ring * 2; i < m; i++) { const a = (i + ring * 0.5 + r() * 0.2) / m * TAU, d = 0.66 - ring * 0.18; disc(c, Math.cos(a) * d, Math.sin(a) * d, 0.24 - ring * 0.025, rgb(n(mix(mix(col, [150, 40, 10], 0.42 - ring * 0.10), [255, 220, 130], 0.12 + 0.16 * Math.sin(a)))), 0.17, a); } disc(c, 0, 0, 0.13, rgb(n(mix(col, [130, 40, 0], 0.4)))); },
+      daisy(c, r, n, col, v) { const m = 11 + v * 2; for (let i = 0; i < m; i++) if (r() > 0.05) petal(c, 0, 0, i / m * TAU + r() * 0.16, 0.74 + r() * 0.2, 1.5 / m, 0, n(mix(col, [90, 90, 170], 0.35)), n(col)); disc(c, 0, 0, 0.23, rgb(n([236, 176, 60]))); disc(c, 0.04, 0.05, 0.12, rgb(n([255, 214, 110]))); },
+      pansy(c, r, n, col) { const dk = n([44, 14, 70]); for (const [a, s] of [[2.2, 0.8], [0.94, 0.8], [3.3, 0.72], [-0.16, 0.72], [-1.57, 0.86]]) petal(c, 0, 0, a, s, 0.40, 0, dk, n(mix(col, s > 0.75 && a > 0 ? [60, 20, 130] : [255, 250, 255], 0.18))); for (const a of [3.3, -0.16, -1.57]) petal(c, 0, 0, a, 0.44, 0.15, 1, dk, dk); disc(c, 0, 0, 0.09, rgb(n([255, 220, 80]))); },
+      forget(c, r, n) {                          // a cushion of tiny five-petalled flowers with a yellow eye
+        for (let i = 0; i < 13; i++) { const a = i * 2.4, d = 0.74 * Math.sqrt((i + 0.3) / 13), x = Math.cos(a) * d, y = Math.sin(a) * d, s = 0.20 + r() * 0.05, a0 = r() * TAU, t = pick(r, [[104, 158, 246], [136, 186, 255], [84, 128, 226], [168, 176, 255]]);
+          for (let j = 0; j < 5; j++) { const b = a0 + j / 5 * TAU; disc(c, x + Math.cos(b) * s * 0.60, y + Math.sin(b) * s * 0.60, s * 0.45, rgb(n(mix(t, [40, 60, 170], 0.05 * j)))); }
+          disc(c, x, y, s * 0.36, rgb(n([236, 242, 255]))); disc(c, x, y, s * 0.22, rgb(n([255, 206, 72]))); }
+      },
+      // the tall ones grow from the bottom edge (y = 0) to y = 1
+      lavender(c, r, n) {
+        for (let k = 0; k < 5; k++) {
+          const lean = (k - 2) * 0.10 + (r() - 0.5) * 0.06, h = 0.70 + r() * 0.28, P = u => [lean * u * u * 1.7 + (k - 2) * 0.02, h * u]; line(c, [P(0), P(0.35), P(0.7), P(1)], 0.009, rgb(n([72, 112, 84])));
+          for (let i = 0; i < 9; i++) { const u = 0.52 + 0.47 * i / 8 - (i === 0 ? 0.06 : 0), p = P(u), w = 0.034 * (1.2 - 0.75 * i / 8); for (const q of [-1, 1, -0.45, 0.45, 0]) { const l = 0.5 + 0.5 * r(), up = 0.9 - Math.abs(q) * 0.5; disc(c, p[0] + q * w * 0.85, p[1] + w * 0.35 * up, w * 0.62, rgb(n(mix(mix([74, 48, 158], [146, 108, 232], l), [214, 190, 255], q === 0 ? 0.42 : 0.10))), w * 0.30, Math.PI / 2 - q * 0.75); } }
+        }
+        for (let i = 0; i < 7; i++) { const a = (i - 3) * 0.10; line(c, [[a * 0.2, 0], [a * 0.8, 0.18], [a * 1.5, 0.34 - Math.abs(a) * 0.3]], 0.010, rgb(n([84, 120, 104]))); }
+      },
+      foxglove(c, r, n, col) { const lean = (r() - 0.5) * 0.14, P = u => [lean * u * u, u * 0.98]; line(c, [P(0), P(0.4), P(0.75), P(1)], 0.020, rgb(n([58, 98, 64]))); for (let i = 0; i < 6; i++) fineLeaf(c, 0, 0.03 + i * 0.035, 0.10, i % 2 ? 0.45 : Math.PI - 0.45, n([44, 88, 58]));
+        for (let i = 15; i >= 0; i--) { const u = 0.30 + 0.66 * i / 15, p = P(u), s = 0.066 * (1.18 - u * 0.86), q = i % 2 ? 1 : -1, t = mix(col, [255, 224, 246], r() * 0.3), x = p[0] + q * s * 0.75; poly(c, [[p[0], p[1] + s * 0.4], [x - s * 0.55, p[1] - s * 0.7], [x - s * 0.72, p[1] - s * 1.25], [x + s * 0.72, p[1] - s * 1.25], [x + s * 0.55, p[1] - s * 0.7]], rgb(n(t))); disc(c, x, p[1] - s * 1.25, s * 0.74, rgb(n(mix(t, [255, 236, 250], 0.42))), s * 0.32); disc(c, x, p[1] - s * 1.27, s * 0.46, rgb(n(mix(t, [90, 10, 70], 0.62))), s * 0.18); } },
+      bluebell(c, r, n) { for (let k = 0; k < 3; k++) { const side = k % 2 ? 1 : -1, h = 0.72 + r() * 0.24, x0 = (k - 1) * 0.07, P = u => [x0 + side * 0.20 * u * u * u, h * (u - 0.14 * Math.pow(u, 5))], pts = []; for (let i = 0; i <= 10; i++) pts.push(P(i / 10)); line(c, pts, 0.015, rgb(n([58, 92, 84])));
+        for (let i = 0; i < 8; i++) { const p = P(0.48 + 0.52 * i / 7), s = 0.050 * (1.15 - i * 0.055), x = p[0] + side * s * 0.9, y = p[1] - s * 0.4, t = mix([92, 86, 226], [156, 146, 255], r() * 0.7); line(c, [p, [x, y]], 0.008, rgb(n([80, 76, 160]))); poly(c, [[x - s * 0.34, y], [x + s * 0.34, y], [x + s * 0.50, y - s * 1.35], [x - s * 0.50, y - s * 1.35]], rgb(n(t))); for (const q of [-1, 0, 1]) disc(c, x + q * s * 0.52, y - s * 1.42, s * 0.30, rgb(n(mix(t, [214, 208, 255], 0.45))), s * 0.20, q * 0.6); line(c, [[x - s * 0.12, y - s * 0.1], [x - s * 0.18, y - s * 1.2]], 0.007, rgb(n(mix(t, [224, 220, 255], 0.5)), 0.7)); } }
+        for (let i = 0; i < 5; i++) { const a = (i - 2) * 0.14; line(c, [[a * 0.3, 0], [a * 0.9, 0.26], [a * 1.7, 0.44 - Math.abs(a) * 0.5]], 0.020, rgb(n([40, 84, 62]))); } },
+      wisteria(c, r, n, col) { line(c, [[0, 1], [0, 0.1]], 0.012, rgb(n([60, 92, 60]))); for (let i = 0; i < 60; i++) { const u = Math.pow(i / 60, 0.8), w = 0.17 * (1 - u) + 0.03, x = (r() - 0.5) * 2 * w; disc(c, x, 0.97 - u * 0.92, 0.036 * (1.15 - u * 0.5), rgb(n(mix(mix(col, [60, 30, 130], 0.35 * u), [255, 244, 255], r() * 0.5))), 0.026, r() * 3); } },
+      tulip(c, r, n, col, v) {
+        for (let k = 0; k < 3; k++) { const x = (k - 1) * 0.15 + (r() - 0.5) * 0.06, h = 0.62 + r() * 0.22, s = 0.118 + r() * 0.03, a = (k - 1) * -0.16 + (r() - 0.5) * 0.2, t = mix(col, pick(r, [[255, 220, 200], [120, 0, 60], col]), 0.25);
+          line(c, [[x * 0.4, 0], [x * 0.8, h * 0.5], [x, h]], 0.016, rgb(n([74, 118, 72]))); petal(c, x * 0.4, 0, Math.PI / 2 + (k - 1) * -0.45, 0.52, 0.050, 1, n([34, 76, 56]), n([86, 134, 92]));
+          for (const [q, m] of [[-0.42, 0.35], [0.42, 0.35], [0, 0]]) petal(c, x + q * 0.12, h - 0.01, Math.PI / 2 + a - q * (v % 2 ? 1.1 : 0.55), s * 1.45, s * 0.46, 1, n(mix(t, [70, 0, 40], 0.45)), n(mix(t, m ? [60, 0, 40] : [255, 240, 220], m || 0.25))); } },
+      delphinium(c, r, n, col, v) { const lean = (r() - 0.5) * 0.12; line(c, [[0, 0], [lean * 0.4, 0.5], [lean, 1]], 0.018, rgb(n([62, 104, 72]))); for (let i = 0; i < 7; i++) petal(c, 0, 0.02 + i * 0.03, i % 2 ? 0.7 : Math.PI - 0.7, 0.20, 0.035, 1, n([34, 76, 54]), n([74, 116, 76])); const m = 44 + v * 3; for (let i = m; i > 0; i--) { const u = i / m, y = 0.28 + 0.68 * u, w = 0.085 * (1.12 - u * 0.9), x = lean * y + (r() - 0.5) * 2 * w, s = 0.044 * (1.2 - u * 0.75), a0 = r() * 6, t = mix(col, [235, 220, 255], r() * 0.45); for (let j = 0; j < 5; j++) disc(c, x + Math.cos(a0 + j * 1.257) * s * 0.55, y + Math.sin(a0 + j * 1.257) * s * 0.55, s * 0.5, rgb(n(mix(t, [40, 10, 120], (j % 2) * 0.22)))); disc(c, x, y, s * 0.24, rgb(n(v % 2 ? [250, 248, 255] : [40, 24, 60]))); } },
+      hollyhock(c, r, n, col) { const lean = (r() - 0.5) * 0.10; line(c, [[0, 0], [lean, 1]], 0.018, rgb(n([66, 106, 66]))); for (let i = 0; i < 9; i++) disc(c, (r() - 0.5) * 0.30, 0.03 + r() * 0.30, 0.075, rgb(n(mix([36, 80, 52], [76, 116, 70], r()))), 0.055, r() * 3); for (let i = 19; i > 0; i--) { const u = i / 19, y = 0.22 + 0.75 * u, s = (0.070 + r() * 0.012) * (1.15 - u * 0.85), x = lean * y + [-1, 0.9, 0][i % 3] * s * (0.7 + r() * 0.4), a0 = r() * 6, t = mix(col, [255, 240, 236], r() * 0.3); for (let j = 0; j < 5; j++) petal(c, x, y, a0 + j * 1.257, s, s * 0.52, 0, n(mix(t, [90, 0, 50], 0.55)), n(t)); disc(c, x, y, s * 0.16, rgb(n([255, 236, 150]))); } },
+      iris(c, r, n, col) { for (let i = 0; i < 6; i++) petal(c, (i - 2.5) * 0.02, 0, Math.PI / 2 + (i - 2.5) * 0.13, 0.60 + r() * 0.2, 0.030, 1, n([34, 78, 66]), n([92, 138, 110])); for (const [x, h] of [[-0.05, 0.84], [0.12, 0.66]]) { line(c, [[0, 0], [x, h]], 0.015, rgb(n([74, 118, 84]))); for (const q of [-0.5, 0.5, 0]) petal(c, x, h - 0.02, Math.PI / 2 + q, 0.150, 0.034, 0, n(mix(col, [40, 0, 90], 0.3)), n(mix(col, [250, 236, 255], 0.45))); for (const q of [-1, 1, 0]) petal(c, x, h, -Math.PI / 2 + q * 1.0, 0.150, 0.036, 0, n(mix(col, [255, 206, 90], 0.6)), n(mix(col, [40, 0, 90], 0.35))); } },
+      allium(c, r, n, col) { for (const [x, h, s] of [[-0.06, 0.82, 0.15], [0.12, 0.56, 0.11]]) { line(c, [[0, 0], [x * 0.7, h * 0.5], [x, h]], 0.013, rgb(n([88, 128, 84]))); disc(c, x, h, s * 0.8, rgb(n(mix(col, [30, 0, 70], 0.55)))); for (let i = 0; i < 90; i++) { const a = r() * TAU, d = Math.sqrt(r()), px = x + Math.cos(a) * d * s, py = h + Math.sin(a) * d * s; disc(c, px, py, 0.013, rgb(n(mix(mix(col, [40, 0, 90], 0.3), [255, 226, 255], r() * (0.35 + 0.4 * Math.sin(a) * d))))); } } },
+      fern(c, r, n) { for (let k = 0; k < 6; k++) { const a = (k - 2.5) * 0.36 + (r() - 0.5) * 0.12, P = u => [Math.sin(a) * u * 0.62, u * (0.95 - 0.30 * Math.abs(a)) - 0.22 * Math.abs(a) * u * u]; for (let i = 1; i < 13; i++) { const u = i / 13, p = P(u), w = 0.13 * Math.sin(Math.PI * Math.min(1, u * 0.85 + 0.16)); for (const q of [-1, 1]) line(c, [p, [p[0] + q * w * Math.cos(a), p[1] + w * 0.35 - q * w * Math.sin(a)]], 0.019, rgb(n(mix([34, 82, 56], [100, 146, 84], r() * 0.8)))); } } },
+      grass(c, r, n) { for (let i = 0; i < 13; i++) { const a = (i - 6) / 6, h = 0.62 + r() * 0.36; line(c, [[a * 0.06, 0], [a * 0.14, h * 0.55], [a * 0.36, h * (1 - Math.abs(a) * 0.22)]], 0.016, rgb(n(mix([40, 84, 58], [92, 132, 84], r())))); } }
+    };
+    const tall = new Set(['lavender', 'foxglove', 'bluebell', 'grass', 'tulip', 'delphinium', 'hollyhock', 'iris', 'allium', 'fern', 'wisteria']), still = new Set(['hydrangea', 'leaves', 'broad', 'blossom']);
+    // stamp(kind, x, y, size, light 0..1, colour): size is a radius, or a height for the tall ones.
+    return (c, r, kind, x, y, size, light, col = [255, 255, 255], turn = null) => {
+      const lv = Math.max(0, Math.min(4, Math.round(light * 4 + (r() - 0.5) * 0.7))), v = Math.floor(r() * V), key = kind + col + lv + v, up = tall.has(kind);
+      let m = made[key];
+      if (!m) {
+        m = made[key] = document.createElement('canvas'); m.width = S * 2.3; m.height = S * (up ? 3.4 : 2.3);
+        const q = m.getContext('2d'), k = up ? S * 3.2 : S; q.setTransform(k, 0, 0, -k, m.width / 2, up ? m.height - 2 : m.height / 2);
+        let s = 977 + v * 131 + kind.length * 17; const rr = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; paint[kind](q, rr, a => night(a, LEVELS[lv]), col, v);
+      }
+      c.save(); c.translate(x, y); size *= 0.86 + r() * 0.30;
+      if (up) { c.rotate((r() - 0.5) * 0.16); c.scale(r() < 0.5 ? -1 : 1, 1); }
+      else { if (!still.has(kind)) { const a = r() * TAU; c.rotate(a); c.scale(1, 0.62 + 0.38 * Math.sqrt(r())); c.rotate(-a); } c.rotate(turn ?? r() * TAU); }      // faces turned every way
+      if (up) { const k = size / (S * 3.2); c.scale(k, -k); c.drawImage(m, -m.width / 2, -(m.height - 2)); } else { const k = size / S; c.scale(k, -k); c.drawImage(m, -m.width / 2, -m.height / 2); }
+      c.restore();
+    };
+  }
+  const PINKS = [[240, 92, 176], [250, 132, 196], [206, 52, 146], [255, 166, 212]], HYD = [[134, 92, 226], [92, 108, 236], [198, 86, 200], [112, 78, 206]], BEDROSE = [[236, 116, 142], [206, 48, 84], [250, 206, 112], [250, 218, 204], [244, 160, 178]];
+  // Every flower with the colours it comes in, how big or tall it grows, and where in a bed it belongs.
+  const KINDS = {
+    foxglove: ['tall', 1.05, 1.40, [[214, 92, 186], [236, 150, 214], [246, 226, 246], [250, 196, 170]]], delphinium: ['tall', 0.95, 1.35, [[70, 92, 232], [128, 108, 240], [120, 176, 255], [214, 196, 255]]], hollyhock: ['tall', 1.00, 1.35, [[236, 110, 150], [150, 30, 80], [255, 206, 176], [250, 236, 240]]],
+    lavender: ['tall', 0.62, 0.90, [[255, 255, 255]]], allium: ['tall', 0.80, 1.10, [[176, 92, 220], [220, 130, 216], [236, 226, 255]]], iris: ['tall', 0.66, 0.90, [[108, 78, 224], [240, 214, 120], [206, 160, 246], [92, 130, 240]]], bluebell: ['tall', 0.55, 0.78, [[255, 255, 255]]],
+    rose: ['mid', 0.075, 0.120, [[236, 116, 142], [206, 48, 84], [250, 206, 112], [250, 226, 216], [250, 150, 110], [214, 130, 210]]], peony: ['mid', 0.110, 0.160, [[250, 170, 200], [226, 84, 140], [255, 232, 232], [180, 40, 90]]], dahlia: ['mid', 0.085, 0.140, [[232, 74, 70], [250, 150, 60], [180, 60, 160], [252, 212, 120], [250, 170, 190]]],
+    hydrangea: ['mid', 0.120, 0.180, [[134, 92, 226], [92, 118, 240], [206, 96, 200], [226, 226, 250], [120, 190, 236]]], lily: ['mid', 0.110, 0.155, [[240, 110, 160], [255, 246, 244], [250, 160, 70]]], phlox: ['mid', 0.095, 0.140, [[236, 96, 180], [250, 244, 255], [170, 120, 240], [255, 140, 130]]],
+    tulip: ['mid', 0.48, 0.66, [[232, 60, 80], [250, 190, 70], [246, 150, 200], [150, 60, 170], [255, 236, 220]]], cosmos: ['mid', 0.070, 0.100, [[240, 120, 190], [255, 236, 248], [200, 40, 120]]],
+    anemone: ['low', 0.055, 0.085, [[92, 90, 236], [230, 50, 80], [250, 246, 255], [190, 90, 220]]], forget: ['low', 0.090, 0.130, [[255, 255, 255]]], daisy: ['low', 0.050, 0.080, [[248, 246, 255], [255, 226, 140], [255, 190, 210]]], marigold: ['low', 0.050, 0.080, [[255, 148, 44], [255, 196, 66], [226, 80, 40]]], pansy: ['low', 0.05, 0.075, [[120, 70, 210], [250, 200, 80], [240, 236, 255]]]
+  };
+  const BY = where => Object.keys(KINDS).filter(k => KINDS[k][0] === where);
   const garden = {
-    label: 'garden', water: 0, lit: 2.0, stars: 1, low: [0.066, 0.046, 0.120], top: [0.010, 0.010, 0.040], haze: [0.070, 0.035, 0.080], ground: [0.012, 0.022, 0.024],
-    back(c, r) {
-      glow(c, 0.40, 0.60, 0.34, [196, 204, 255], 0.30); disc(c, 0.40, 0.60, 0.034, rgb([238, 236, 226]), 0.041);
-      for (const m of [[-0.010, 0.008, 0.009], [0.012, 0.014, 0.006], [0.006, -0.012, 0.011], [-0.014, -0.012, 0.005]]) disc(c, 0.40 + m[0], 0.60 + m[1], m[2], rgb([206, 206, 208], 0.7));
-      for (let x = -L; x < L; x += 0.035 + r() * 0.04) { const h = 0.09 + r() * 0.10 + 0.10 * Math.min(1, Math.abs(x)); if (r() < 0.25) pine(c, r, x, 0.0, h * 1.25, [17, 25, 40]); else roundTree(c, r, x, 0.0, h, mix([17, 27, 40], [25, 35, 48], r())); }
-      const lawn = c.createLinearGradient(0, 0.02, 0, -0.4); lawn.addColorStop(0, rgb([22, 38, 38])); lawn.addColorStop(1, rgb([12, 24, 22]));
-      c.fillStyle = lawn; c.fillRect(-L, BOTTOM, 2 * L, 0.02 - BOTTOM);
-      for (let x = -L; x < L; x += 0.011) disc(c, x, 0.014 + r() * 0.009, 0.013 + r() * 0.006, rgb(mix([15, 33, 31], [23, 44, 38], r())));
-      for (let i = 0; i < 1700; i++) { const x = (r() * 2 - 1) * L, y = -0.02 - r() * 0.42; line(c, [[x, y], [x + (r() - 0.5) * 0.006, y + 0.006 - y * 0.05]], 0.0014, rgb(mix([20, 44, 36], [40, 70, 52], r()), 0.6)); }
-      const mid = u => 0.10 * Math.sin(u * 2.7) * u;                  // stone path, u: far to near
-      for (let i = 6; i < 26; i++) { const u = Math.pow(i / 25, 1.5), y = -0.052 - 0.40 * u, w = 0.032 + 0.20 * u; for (let j = -1; j <= 1; j++) disc(c, mid(u) + j * w * 0.64 + (r() - 0.5) * w * 0.12, y, w * (0.27 + r() * 0.06), rgb(mix([66, 64, 82], [92, 86, 100], r())), 0.005 + 0.013 * u); }
-      for (let i = 0; i < 620; i++) { const u = Math.pow(r(), 1.2), y = -0.025 - 0.36 * u, side = r() < 0.5 ? -1 : 1, x = mid(u) + side * (0.10 + 0.20 * u + Math.pow(r(), 1.3) * 1.2), s = 0.0045 + 0.010 * u, k = r(); if (Math.abs(x) > L) continue; leaf(c, x, y - s, s * 1.5, r() * TAU, [18, 42, 34]); if (k < 0.45) rose(c, r, x, y, s, pick(r, ROSES)); else if (k < 0.75) forget(c, r, x, y, s * 0.85); else bluebell(c, r, x, y - s, s * 5.5); }
-      const B = -0.075, wood = rgb([118, 94, 84]), dk = rgb([48, 37, 42]);   // the bench for two
-      glow(c, 0, -0.02, 0.21, [255, 180, 100], 0.20);
-      for (const x of [-0.072, 0.072]) { line(c, [[x, B - 0.020], [x, B + 0.060]], 0.0055, dk); line(c, [[x * 1.1, B - 0.026], [x * 1.1, B + 0.022], [x, B + 0.022]], 0.0045, dk); }
-      for (let i = 0; i < 4; i++) line(c, [[-0.076, B + 0.024 + i * 0.0105], [0.076, B + 0.024 + i * 0.0105]], 0.0062, wood);
-      line(c, [[-0.080, B + 0.006], [0.080, B + 0.006]], 0.0095, wood); line(c, [[-0.084, B], [0.084, B]], 0.004, dk);
-      for (const x of [-0.17, 0.17]) { line(c, [[x, -0.11], [x, 0.035]], 0.0045, rgb([24, 20, 27])); lantern(c, x, 0.046, 0.0095); }
+    label: 'garden', tilt: 0.33, upright: 1, water: 0, lit: 1.35, stars: 1, low: [0.026, 0.028, 0.088], top: [0.006, 0.008, 0.032], haze: [0.020, 0.011, 0.042], ground: [0.012, 0.022, 0.034],
+    layers: ['heavens', 'far', 'mid', 'near'], behind: 1, away: 28, raise: 9, slides: [0, 0.012, 0.045, 0.10], frontSlide: 0.15,
+    // where the light falls, by layer: x, y, reach, strength
+    glows: { mid: [[0, 0.12, 0.24, 0.70], [0.40, 0.09, 0.13, 0.8], [-0.17, 0.03, 0.10, 0.65], [0.04, 0.03, 0.10, 0.6], [-0.62, 0.20, 0.13, 0.4], [0.98, 0.20, 0.13, 0.4], [-0.75, 0.10, 0.17, 0.6], [0.86, 0.08, 0.17, 0.6], [-1.15, 0.08, 0.18, 0.5], [1.2, 0.08, 0.18, 0.5]], near: [[-0.28, -0.06, 0.20, 0.80], [0.08, -0.05, 0.20, 0.72], [-0.82, -0.02, 0.20, 0.7], [0.85, -0.02, 0.20, 0.7], [0, 0.02, 0.20, 0.5]], front: [[-0.42, -0.10, 0.26, 0.62], [0.44, -0.10, 0.26, 0.62], [-0.95, -0.02, 0.34, 0.42], [0.95, -0.02, 0.34, 0.42]] },
+    light(layer, x, y) { let l = 0.17; for (const [gx, gy, d, a] of this.glows[layer]) l += a * Math.exp(-((x - gx) ** 2 + (y - gy) ** 2) / (d * d)); return Math.min(1, l); },
+    pathX: Z => 0.95 * Math.sin((Z - 11) * 0.42) * Math.min(1, Math.max(0, 11 - Z) / 2.2) + (Z > 21 ? 0.9 * (1 - Math.cos((Z - 21) * 0.30)) : 0),
+    // Plants for the beds beside the path (far to near), and for the island beds round to the sides.
+    planting(r, z0, z1) {
+      const out = [];
+      for (let i = 0; i < 1500; i++) { const Z = 3.0 + 8.2 * r(), side = r() < 0.5 ? -1 : 1, u = r(), X = this.pathX(Z) + side * (1.08 + 1.75 * u); if (Z >= z0 && Z < z1 && r() < 0.52) out.push([X, Z, u, side]); }
+      for (const [az, D, a, b] of [[-0.80, 6.6, 2.0, 0.9], [0.84, 6.4, 2.0, 0.9], [-1.22, 6.8, 1.8, 1.1], [1.24, 6.8, 1.8, 1.1], [-0.52, 9.6, 1.9, 0.7], [0.58, 9.0, 1.4, 0.7]]) for (let i = 0; i < 95; i++) { const t = r() * TAU, d = Math.sqrt(r()), p = Math.cos(t) * d * a, q = Math.sin(t) * d * b, X = Math.sin(az) * (D + q) + Math.cos(az) * p, Z = Math.cos(az) * (D + q) - Math.sin(az) * p, D2 = Math.hypot(X, Z); if (Z > 0.4 && D2 >= z0 && D2 < z1) out.push([X, Z, 0.5 + q / b * 0.5, 1]); }
+      return out.sort((a, b) => Math.hypot(b[0], b[1]) - Math.hypot(a[0], a[1]));
     },
-    front(c, r) {
-      for (const side of [-1, 1]) for (let i = 0; i < 560; i++) { const d = r(), x = side * (0.80 + d * 0.9), y = -0.44 + r() * (0.50 + d * 0.75); leaf(c, x, y, 0.022 + r() * 0.020, r() * TAU, mix([7, 17, 19], [18, 37, 33], r() * (0.4 + 0.6 * d))); }
-      for (const o of [-0.018, 0, 0.018]) line(c, ARCH.map((p, i) => [p[0] * (1 + o) + 0.007 * Math.sin(i * 0.9 + o * 200), p[1] + o * 0.6 + 0.006 * Math.cos(i * 0.7 + o * 90)]), 0.0085, rgb([39, 31, 32]));
-      for (let i = 0; i < 1500; i++) { const p = ARCH[Math.floor(r() * ARCH.length)], w = 0.050; leaf(c, p[0] + (r() - 0.5) * 2 * w * r() * 1.5, p[1] + (r() - 0.5) * 2 * w * r() * 1.5, 0.010 + r() * 0.010, r() * TAU, mix([15, 36, 30], [42, 76, 50], r())); }
-      for (let i = 0; i < 300; i++) { const p = ARCH[Math.floor(r() * ARCH.length)]; rose(c, r, p[0] + (r() - 0.5) * 0.085, p[1] + (r() - 0.5) * 0.085, 0.009 + Math.pow(r(), 1.6) * 0.017, pick(r, ROSES)); }
-      for (const [x, y, d] of [[-0.55, 0.50, 0.24], [0.55, 0.50, 0.24], [-0.625, 0.22, 0.10], [0.625, 0.22, 0.10]]) { line(c, [[x, y + d], [x, y + 0.018]], 0.0022, rgb([30, 24, 28])); lantern(c, x, y, 0.017); }
-      for (const side of [-1, 1]) {
-        for (let i = 0; i < 480; i++) { const x = side * (0.33 + r() * 1.3), y = -0.46 + r() * (0.20 + 0.12 * Math.min(1, Math.abs(x))); leaf(c, x, y, 0.016 + r() * 0.016, r() * TAU, mix([9, 24, 22], [30, 58, 42], r())); }
-        for (let i = 0; i < 60; i++) bluebell(c, r, side * (0.38 + r() * 1.2), -0.33 + r() * 0.09, 0.15 + r() * 0.09);
-        for (let i = 0; i < 130; i++) forget(c, r, side * (0.35 + r() * 1.25), -0.40 + r() * 0.25, 0.008 + r() * 0.006);
-        for (let i = 0; i < 46; i++) rose(c, r, side * (0.40 + r() * 1.2), -0.40 + r() * 0.23, 0.015 + r() * 0.015, pick(r, ROSES));
+    // Which flower grows here: small drifts of one kind, broken up by strays, and neighbours are never forced to match in colour.
+    pickKind(r, where, a, b) { const L0 = BY(where), h = Math.abs(Math.sin(Math.floor(a) * 127.1 + Math.floor(b) * 311.7 + where.length * 9) * 43758.5) % 1; return r() < 0.42 ? pick(r, L0) : L0[Math.floor(h * L0.length)]; },
+    *plant(c, r, put, layer, list) {
+      const G = (kind, q, k, l, f = 1) => { const [, a, b, cols] = KINDS[kind]; put(c, r, kind, q[0], q[1], (a + (b - a) * r()) * k * f, l, pick(r, cols), kind === 'hydrangea' ? (r() - 0.5) * 0.6 : null); };
+      for (const [X, Z, u] of list) {
+        const D = Math.hypot(X, Z), p = spot(X, 0, Z), k = 1 / D, l = this.light(layer, p[0], p[1] + 0.03), at = (dx, h) => spot(X + dx, h, Z), house = Math.abs(Math.atan2(X, Z) - 0.40) < 0.13; yield;
+        disc(c, p[0], p[1], 0.26 * k, rgb([3, 6, 18], 0.5), 0.07 * k);
+        for (let i = 0; i < 3; i++) { const q = at((r() - 0.5) * 0.34, 0.06 + r() * (0.12 + 0.20 * u)); put(c, r, r() < 0.82 ? 'leaves' : 'broad', q[0], q[1], (0.13 + r() * 0.10) * k, l * 0.72); }
+        if (r() < 0.16) put(c, r, r() < 0.6 ? 'fern' : 'grass', p[0], p[1], (0.35 + r() * 0.25) * k, l * 0.8);
+        if (u > 0.62) { const kind = this.pickKind(r, 'tall', X / 0.7, Z / 0.9), low = kind === 'lavender' || kind === 'bluebell'; for (let i = 0; i < (low ? 2 : 1); i++) G(kind, at((r() - 0.5) * 0.3, 0.02), k, l, (house ? 0.42 : 0.82 + r() * 0.3) * Math.min(1, 0.42 + D * 0.09)); if (r() < 0.5) G(this.pickKind(r, 'mid', X, Z), at((r() - 0.5) * 0.4, 0.22 + r() * 0.2), k, l * 0.9, 0.85); }
+        else if (u > 0.26) for (let i = 0; i < 3; i++) { const kind = this.pickKind(r, 'mid', X / 0.55, Z / 0.55), dx = (r() - 0.5) * 0.44; if (kind === 'tulip') { G(kind, at(dx, 0.02), k, l); continue; } const q = at(dx, 0.20 + r() * 0.34); if (kind === 'cosmos' || kind === 'lily') line(c, [at(dx * 0.6, 0), q], 0.012 * k, rgb(night([60, 104, 66], l * 0.8))); G(kind, q, k, l); }
+        else for (let i = 0; i < 7; i++) G(this.pickKind(r, r() < 0.86 ? 'low' : 'mid', X / 0.4, Z / 0.4), at((r() - 0.5) * 0.50, 0.08 + r() * 0.18), k, l + 0.08, 1.12);
+      }
+    },
+    // A tree as a cloud of leaf clumps, moonlit from the upper right.
+    tree(c, r, x, y, h, col, lift) {
+      line(c, [[x, y - h * 0.02], [x + h * 0.01, y + h * 0.28], [x - h * 0.02, y + h * 0.55]], h * 0.055, rgb(mix(col, [0, 0, 8], 0.5)));
+      const lobes = []; for (let i = 0; i < 9; i++) { const a = r() * TAU, d = Math.sqrt(r()) * 0.25; lobes.push([Math.cos(a) * d * 1.15, 0.62 + Math.sin(a) * d, 0.13 + r() * 0.07]); }
+      for (const [lx, ly, s] of lobes.sort((a, b) => a[1] - b[1])) for (let i = 0; i < 26; i++) { const a = r() * TAU, d = Math.sqrt(r()) * s, px = lx + Math.cos(a) * d, py = ly + Math.sin(a) * d * 0.9, l = Math.max(0, 0.45 + (Math.cos(a) * 0.3 + Math.sin(a) * 0.7) * d / s * 0.6 + (ly - 0.6) * 0.8); disc(c, x + px * h, y + py * h, h * (0.022 + r() * 0.022), rgb(mix(mix(col, [0, 0, 10], 0.5), lift, l * 0.62)), h * (0.016 + r() * 0.014), r() * 3); }
+    },
+    // Stars of every size, thicker along a faint band of the Milky Way.
+    BRIGHT: [[-1.30, 0.62], [-1.05, 0.80], [-0.82, 0.56], [-0.70, 0.90], [-0.64, 0.50], [-0.36, 0.82], [-0.10, 0.74], [-0.02, 0.50], [0.09, 0.86], [0.16, 0.62], [0.27, 0.48], [0.33, 0.78], [0.46, 0.60], [0.58, 0.84], [0.66, 0.50], [0.80, 0.70], [0.98, 0.88], [1.10, 0.58], [1.34, 0.74], [-0.30, 0.50]],
+    starfield(c, r, M) {
+      const clear = (x, y) => Math.hypot(x - M[0], y - M[1]) > 0.075, band = x => 0.66 + 0.24 * x, tints = [[255, 255, 255], [206, 220, 255], [255, 236, 206], [226, 214, 255]];
+      for (let i = 0; i < 46; i++) { const x = (r() * 2 - 1) * L, y = band(x) + (r() - 0.5) * 0.12; c.save(); c.translate(x, y); c.rotate(0.24); c.scale(1, 0.42); glow(c, 0, 0, 0.12 + r() * 0.16, pick(r, [[120, 128, 226], [156, 120, 214], [110, 150, 226]]), 0.050); c.restore(); }
+      for (let i = 0; i < 2600; i++) { const x = (r() * 2 - 1) * L, y = i % 5 < 2 ? band(x) + (r() + r() + r() - 1.5) * 0.16 : 0.18 + r() * 0.94, m = Math.pow(r(), 7); if (clear(x, y)) disc(c, x, y, 0.00062 + m * 0.0013, rgb(pick(r, tints), 0.30 + 0.45 * r() + 0.25 * m)); }
+      for (const [x, y] of this.BRIGHT) { glow(c, x, y, 0.016, [190, 206, 255], 0.55); disc(c, x, y, 0.0021, rgb([255, 255, 255])); for (const a of [0, Math.PI / 2]) line(c, [[x - Math.cos(a) * 0.0065, y - Math.sin(a) * 0.0065], [x + Math.cos(a) * 0.0065, y + Math.sin(a) * 0.0065]], 0.0005, rgb([226, 234, 255], 0.7)); }
+    },
+    // A wooden post for the string lights, wound with ivy and flowers.
+    POLES: [[-1.20, 0.30], [-0.62, 0.33], [0.98, 0.32], [1.56, 0.30]],
+    *poles(c, r, put) {
+      for (const [x, top] of this.POLES) {
+        const base = 0.0, w = 0.0072, H = top + 0.012, wood = [124, 84, 62];
+        poly(c, [[x - w, base], [x + w, base], [x + w * 0.86, H], [x - w * 0.86, H]], rgb(night(wood, 0.62))); poly(c, [[x + w * 0.15, base], [x + w, base], [x + w * 0.86, H], [x + w * 0.15, H]], rgb(night(mix(wood, [20, 10, 30], 0.5), 0.5)));
+        for (let i = 0; i < 9; i++) line(c, [[x - w * 0.7 + r() * w * 1.4, base + r() * 0.1], [x - w * 0.6 + r() * w * 1.2, H * (0.5 + r() * 0.5)]], 0.0005, rgb([30, 18, 34], 0.55));
+        poly(c, [[x - w * 1.5, H], [x + w * 1.5, H], [x + w * 0.9, H + 0.008], [x - w * 0.9, H + 0.008]], rgb(night(mix(wood, [255, 210, 160], 0.2), 0.7))); disc(c, x, H + 0.013, 0.0066, rgb(night(wood, 0.75)));
+        const twist = (u, o) => { const a = u * 21 + o; return [x + Math.cos(a) * w * 1.5, base + (H - base) * u, Math.sin(a)]; };
+        for (const o of [0, Math.PI]) for (const front of [1]) { let run = []; for (let i = 0; i <= 160; i++) { const p = twist(i / 160, o); if (p[2] > -0.1) run.push(p); else { if (run.length > 1) line(c, run, 0.0022, rgb([34, 52, 38])); run = []; } } if (run.length > 1) line(c, run, 0.0022, rgb([34, 52, 38])); }
+        for (let i = 0; i < 150; i++) { if (i % 15 === 0) yield; const u = Math.pow(r(), 0.9), p = twist(u, i % 2 ? 0 : Math.PI), full = 1 + 1.1 * Math.pow(Math.abs(u - 0.45) * 1.8, 2); put(c, r, r() < 0.85 ? 'leaves' : 'broad', p[0] + (r() - 0.5) * 0.010 * full, p[1] + (r() - 0.5) * 0.010, 0.0085 + r() * 0.0065, 0.30 + 0.35 * u + 0.15 * r()); }
+        for (let i = 0; i < 62; i++) { if (i % 8 === 0) yield; const u = i < 22 ? 0.88 + r() * 0.14 : r(), p = twist(u, i % 2 ? 0 : Math.PI), f = u > 0.86 ? 2.6 : 1.2; this.climb(c, r, put, [p[0] + (r() - 0.5) * 0.013 * f, p[1] + (r() - 0.5) * 0.010 * f], 0.0068 + r() * 0.0062, 0.50 + 0.4 * r()); }
+        for (let i = 0; i < 5; i++) { const h = 0.024 + r() * 0.026; put(c, r, 'wisteria', x + (r() - 0.5) * 0.034, top - 0.006 - h - r() * 0.012, h, 0.7, pick(r, [[176, 140, 250], [240, 232, 255], [226, 170, 240]])); }
+      }
+    },
+    // A small stone path light: a bowl, four slats and a domed cap, glowing through the gaps. (x, y) is its foot, h its height.
+    stone(c, r, x, y, h) {
+      const grey = (l, w = 0) => rgb(mix(mix([30, 32, 52], [176, 174, 184], l), [255, 176, 92], w)), slab = (v0, v1, a, b, l) => { const g = c.createLinearGradient(x - a * h, 0, x + a * h, 0); g.addColorStop(0, grey(l * 0.62)); g.addColorStop(0.35, grey(l, 0.10)); g.addColorStop(1, grey(l * 0.42)); poly(c, [[x - a * h, y + v0 * h], [x + a * h, y + v0 * h], [x + b * h, y + v1 * h], [x - b * h, y + v1 * h]], g); line(c, [[x - b * h * 0.98, y + v1 * h], [x + b * h * 0.98, y + v1 * h]], h * 0.010, grey(l * 1.1, 0.12)); };
+      c.save(); c.translate(x, y); c.scale(1, 0.30); glow(c, 0, 0, h * 2.1, [255, 168, 78], 0.50); c.restore(); glow(c, x, y + h * 0.55, h * 1.5, [255, 160, 70], 0.34); disc(c, x, y + h * 0.02, h * 0.40, rgb([4, 4, 12], 0.6), h * 0.07);
+      c.fillStyle = fade(c, y + h * 0.9, y + h * 0.25, rgb([255, 196, 96]), rgb([206, 84, 30])); c.fillRect(x - h * 0.27, y + h * 0.24, h * 0.54, h * 0.64); glow(c, x, y + h * 0.66, h * 0.26, [255, 246, 200], 0.95);
+      for (const q of [-1, 1]) { c.fillStyle = grey(0.20, 0.10); c.fillRect(x + q * h * 0.225 - h * 0.05, y + h * 0.24, h * 0.10, h * 0.64); }
+      slab(0.33, 0.40, 0.385, 0.380, 0.66); slab(0.46, 0.535, 0.385, 0.375, 0.70); slab(0.60, 0.67, 0.370, 0.355, 0.74); slab(0.735, 0.80, 0.340, 0.320, 0.80);
+      const cap = (pts, l0, l1) => { c.beginPath(); c.moveTo(...pts[0]); c.bezierCurveTo(...pts[1], ...pts[2], ...pts[3]); c.closePath(); const g = c.createLinearGradient(x - h * 0.3, y + h, x + h * 0.35, y); g.addColorStop(0, grey(l0, 0.06)); g.addColorStop(1, grey(l1)); c.fillStyle = g; c.fill(); };
+      cap([[x - h * 0.295, y + h * 0.86], [x - h * 0.20, y + h * 1.05], [x + h * 0.20, y + h * 1.05], [x + h * 0.295, y + h * 0.86]], 0.95, 0.55); cap([[x - h * 0.375, y + h * 0.27], [x - h * 0.30, y - h * 0.10], [x + h * 0.30, y - h * 0.10], [x + h * 0.375, y + h * 0.27]], 0.72, 0.36);
+    },
+    // Where they stand: X, Z, height, lift, and whether they are tucked into the flowers so that only the top shows.
+    LAMPS: { near: [[-1.55, 5.15, 0.25, 0, 0], [0.42, 5.55, 0.24, 0, 1], [-1.62, 6.3, 0.23, 0.10, 1], [-4.2, 3.9, 0.25, 0.42, 1], [4.5, 3.7, 0.25, 0.42, 1], [-5.5, 1.9, 0.25, 0.42, 1], [5.6, 1.8, 0.25, 0.42, 1]], mid: [[0.18, 7.1, 0.24, 0, 0], [-1.66, 8.3, 0.24, 0, 0], [0.42, 9.2, 0.24, 0.05, 1], [-1.40, 10.3, 0.24, 0, 1], [0.95, 10.5, 0.24, 0, 0]] },
+    lamps(c, r, where, put) {
+      for (const [X, Z, h, lift, tucked] of this.LAMPS[where]) {
+        const p = spot(X, lift, Z), k = 1 / Math.hypot(X, Z), l = 0.62; this.stone(c, r, p[0], p[1], h * k); if (!tucked) { for (let i = 0; i < 5; i++) put(c, r, 'grass', p[0] + (r() - 0.5) * 0.36 * k, p[1] - 0.03 * k, (0.08 + r() * 0.05) * k, l); continue; }
+        for (let i = 0; i < 16; i++) put(c, r, 'leaves', p[0] + (r() - 0.5) * 0.42 * k, p[1] + (r() * 0.17 - 0.09) * k, (0.09 + r() * 0.05) * k, l * (0.6 + 0.5 * r()));
+        for (let i = 0; i < 8; i++) { const kind = pick(r, ['forget', 'daisy', 'rose', 'anemone', 'pansy', 'phlox']), K = KINDS[kind]; put(c, r, kind, p[0] + (r() - 0.5) * 0.46 * k, p[1] + (r() * 0.17 - 0.07) * k, Math.min(0.085, K[1]) * k, l + 0.2 * r(), pick(r, K[3])); }
+      }
+    },
+    *heavens(c, r) {
+      const M = [-0.50, 0.60];                   // the moon, with soft seas and a halo
+      glow(c, M[0], M[1], 0.34, [150, 164, 240], 0.13); glow(c, M[0], M[1], 0.12, [206, 214, 255], 0.38);
+      c.save(); c.transform((1 + Math.cos(M[0]) ** 2) / 2, -M[1] * Math.sin(M[0]) * Math.cos(M[0]) * 0.55, 0, (1 + Math.cos(M[0])) / 2, M[0], M[1]); c.translate(-M[0], -M[1]);      // drawn so it looks round enough from every side
+      { const g = c.createRadialGradient(M[0] + 0.010, M[1] + 0.012, 0.004, M[0], M[1], 0.037); g.addColorStop(0, rgb([255, 252, 240])); g.addColorStop(0.75, rgb([232, 232, 240])); g.addColorStop(1, rgb([186, 192, 226])); disc(c, M[0], M[1], 0.036, g); for (const [x, y, s] of [[-0.012, 0.010, 0.010], [0.006, 0.014, 0.006], [0.004, -0.010, 0.012], [-0.017, -0.010, 0.006], [0.018, 0.000, 0.005]]) disc(c, M[0] + x, M[1] + y, s, rgb([196, 200, 224], 0.55), s * 0.85); }
+      c.restore();
+      for (let i = 0; i < 20; i++) { const x = (r() * 2 - 1) * L, y = 0.28 + r() * 0.36, w = 0.18 + r() * 0.24; c.save(); c.translate(x, y); c.scale(1, 0.22 + r() * 0.12); glow(c, 0, 0, w, [66, 74, 150], 0.045); c.restore(); }
+      this.starfield(c, r, M);
+    },
+    *far(c, r) {
+      const hill = terrain(r, 0.150, 0.022, 0.5); land(c, hill, fade(c, 0.19, 0.05, rgb([26, 30, 76]), rgb([38, 36, 90])));
+      for (let x = -L; x < L; x += 0.030 + r() * 0.03) this.tree(c, r, x, 0.105, 0.10 + r() * 0.07 + 0.03 * Math.min(1, Math.abs(x)), [22, 28, 66], [60, 70, 136]);
+      c.fillStyle = fade(c, 0.24, 0.08, rgb([84, 74, 160], 0), rgb([84, 74, 160], 0.22)); c.fillRect(-L, 0.05, 2 * L, 0.19);
+      for (let x = -L; x < L; x += 0.055 + r() * 0.06) { if (Math.abs(x) < 0.10) continue; const h = 0.15 + r() * 0.10 + 0.05 * Math.min(1, Math.abs(x)); if (r() < 0.22) pine(c, r, x, 0.085, h * 1.15, [13, 20, 46]); else this.tree(c, r, x, 0.085, h, [13, 21, 46], [42, 62, 104]); }
+      c.fillStyle = rgb([9, 16, 34]); c.fillRect(-L, BOTTOM, 2 * L, 0.10 - BOTTOM);
+    },
+    *mid(c, r) {
+      const put = this.put = this.put || florist(), lit = (x, y) => this.light('mid', x, y);
+      // clipped hedge along the back, then the lawn
+      for (let i = 0; i < 2600; i++) { const x = (r() * 2 - 1) * L, y = 0.050 + r() * 0.062 + 0.008 * Math.sin(x * 9); disc(c, x, y, 0.007 + r() * 0.005, rgb(mix(mix([8, 18, 32], [26, 52, 58], (y - 0.05) * 11 * r()), [92, 96, 74], Math.max(0, lit(x, y) - 0.25) * 0.5)), 0.005, r() * 3); }
+      c.fillStyle = fade(c, 0.06, -0.40, rgb([17, 34, 48]), rgb([7, 15, 26])); c.fillRect(-L, BOTTOM, 2 * L, 0.062 - BOTTOM);
+      yield; for (let i = 0; i < 5200; i++) { if (i % 800 === 0) yield; const x = (r() * 2 - 1) * L, y = 0.058 - Math.pow(r(), 1.5) * 0.44, s = 0.004 + (0.06 - y) * 0.055; line(c, [[x, y], [x + (r() - 0.5) * s * 0.7, y + s]], 0.0010 + (0.06 - y) * 0.004, rgb(night(mix([44, 92, 66], [84, 128, 80], r()), lit(x, y) * 0.75), 0.75)); }
+      for (const [x, y, d, a] of this.glows.mid) { c.save(); c.translate(x, y - 0.06); c.scale(1, 0.30); glow(c, 0, 0, d * 1.4, [255, 178, 96], a * 0.20); c.restore(); }
+      this.path(c, r, lit);
+      // border flowers in front of the hedge
+      const border = []; for (let i = 0; i < 230; i++) { const az = (r() * 2 - 1) * 1.45, D = 12.4 + r() * 2.0; if (Math.abs(az) > 0.20 && Math.abs(az - 0.40) > 0.13) border.push([Math.sin(az) * D, Math.cos(az) * D, r()]); }
+      yield* this.plant(c, r, put, 'mid', border.sort((a, b) => Math.hypot(b[0], b[1]) - Math.hypot(a[0], a[1])));
+      this.house(c, r); yield* this.tunnel(c, r, put); yield* this.poles(c, r, put);
+      // lanterns on posts
+      yield* this.plant(c, r, put, 'mid', this.planting(r, 6.6, 99)); this.lamps(c, r, 'mid', put);
+      for (const s of this.strings()) line(c, s, 0.0013, rgb([14, 14, 30]));
+      for (const b of this.bulbs()) { glow(c, b[0], b[1], 0.026, [255, 186, 100], 0.42); disc(c, b[0], b[1], 0.0034, rgb([255, 232, 178])); }
+    },
+    // Irregular flagstones that wind towards the tunnel and on through it.
+    path(c, r, lit, end = 20) {
+      const G = (X, Z) => spot(X, 0, Z), edge = []; for (let Z = 2.0; Z <= end; Z *= 1.06) edge.push(Z);
+      poly(c, [...edge.map(Z => G(this.pathX(Z) - 1.02, Z)), ...edge.slice().reverse().map(Z => G(this.pathX(Z) + 1.02, Z))], rgb([10, 15, 28]));
+      for (let Z = end - 0.5, row = 0; Z > 2.0; row++) {
+        const deep = 0.42 + r() * 0.16, n = 3 + (row % 2), cuts = [-0.98]; for (let i = 1; i < n; i++) cuts.push(-0.98 + 1.96 * (i + (r() - 0.5) * 0.42) / n); cuts.push(0.98);
+        for (let i = 0; i < n; i++) {
+          const x0 = cuts[i] + 0.035, x1 = cuts[i + 1] - 0.035, z0 = Z - deep + 0.04, z1 = Z - 0.03, j = () => (r() - 0.5) * 0.085, pts = [[x0 + 0.05, z0], [(x0 + x1) / 2 + j(), z0 - 0.02 + j() * 0.4], [x1 - 0.06, z0 + 0.01], [x1, z0 + 0.09], [x1 + j() * 0.4, z1 - 0.08], [x1 - 0.07, z1], [(x0 + x1) / 2 + j(), z1 + 0.01], [x0 + 0.05, z1], [x0, z1 - 0.09], [x0 + j() * 0.4, z0 + 0.09]].map(([x, z]) => G(this.pathX(z) + x, z));
+          const mid = pts[1], l = Math.min(1, lit(mid[0], mid[1]) * 0.95 + 0.10), base = night(mix([148, 146, 172], [186, 172, 164], r()), l * (0.72 + r() * 0.22));
+          poly(c, pts, rgb(base)); line(c, pts.slice(5, 8), 0.0011, rgb(mix(base, [255, 236, 214], 0.22), 0.8)); line(c, pts.slice(0, 3), 0.0013, rgb(mix(base, [0, 0, 12], 0.55), 0.8));
+          for (let q = 0; q < 5; q++) { const a = r(), b = r(), p = G(this.pathX(z0) + x0 + (x1 - x0) * (0.12 + 0.76 * a), z0 + (z1 - z0) * (0.15 + 0.7 * b)); disc(c, p[0], p[1], 0.02 / Z + 0.0006, rgb(mix(base, r() < 0.5 ? [0, 0, 16] : [230, 220, 230], 0.22), 0.5), 0.008 / Z + 0.0004); }
+        }
+        Z -= deep;
+      }
+      for (let i = 0; i < 90; i++) { const Z = 3 + r() * 9, p = G(this.pathX(Z) + (r() - 0.5) * 1.9, Z); disc(c, p[0], p[1], 0.030 / Z, rgb(night(pick(r, PINKS), lit(p[0], p[1]))), 0.013 / Z, r() * 3); }      // fallen petals
+    },
+    // Five hoops of blossom, one behind another, with warm light and the bench inside.
+    *tunnel(c, r, put) {
+      const W = 1.62, H = 1.75, hoop = (Z, k, a) => { const w = W * k, t = a * 2 - 1, up = H + w * 0.98, leg = 0.30; return a < leg ? spot(-w, H * a / leg, Z) : a > 1 - leg ? spot(w, H * (1 - a) / leg, Z) : (() => { const q = Math.PI * (1 - (a - leg) / (1 - 2 * leg)); return spot(w * Math.cos(q), H + (up - H) * Math.sin(q), Z); })(); };
+      const ribs = [20, 18, 16.2, 14.6, 13.2, 12.0, 11.0], inner = []; for (let i = 0; i <= 40; i++) inner.push(hoop(11.0, 1.0, i / 40));
+      c.save(); c.beginPath(); inner.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.clip();
+      // through it you see the night sky, far trees, and the path winding on between more flowers
+      c.fillStyle = fade(c, 0.34, 0.07, rgb([4, 5, 18]), rgb([24, 24, 62])); c.fillRect(-0.2, 0.05, 0.4, 0.4);
+      for (let x = -0.13; x < 0.13; x += 0.016 + r() * 0.012) this.tree(c, r, x, 0.075, 0.055 + r() * 0.045, [16, 26, 54], [58, 80, 128]);
+      c.fillStyle = fade(c, 0.085, -0.02, rgb([24, 50, 58]), rgb([14, 28, 42])); c.fillRect(-0.2, -0.05, 0.4, 0.135);
+      this.path(c, r, () => 0.50, 33);
+      { const far = []; for (let i = 0; i < 330; i++) { const Z = r() < 0.30 ? 11.6 + 8 * r() : 20.4 + 12 * r(), side = r() < 0.5 ? -1 : 1, open = Z > 20.4, u = open ? r() : r() * 0.25; far.push([this.pathX(Z) + side * (open ? 1.05 + 2.2 * u : 1.0 + 0.45 * u * 4), Z, u]); } yield* this.plant(c, r, put, 'mid', far.sort((a, b) => b[1] - a[1])); }
+      for (const Z of ribs.slice(0, 6)) {
+        const near = (20 - Z) / 9, l0 = 0.40 + 0.26 * near;
+        yield; for (let i = 0; i < 300; i++) { if (i % 40 === 0) yield; const a = r(), p = hoop(Z, 1.02 + r() * 0.16 - (r() < 0.2 ? 0.10 * r() : 0), a); put(c, r, 'leaves', p[0], p[1], 0.24 / Z, l0 * 0.55); }
+        for (let i = 0; i < 95; i++) { if (i % 12 === 0) yield; const a = r(), p = hoop(Z, 0.98 + r() * 0.16 - (r() < 0.25 ? 0.13 * r() : 0), a); this.climb(c, r, put, p, (0.14 + r() * 0.07) / Z, l0 + r() * 0.24); }
+        for (const s of [-1, 1]) line(c, Array.from({ length: 13 }, (_, i) => hoop(Z, 0.985, s < 0 ? i / 24 : 1 - i / 24)), 0.034 / Z, rgb(mix([54, 38, 44], [170, 112, 74], 0.20)));
+      }
+      c.restore();
+      // the front: a deep mound of leaves and flowers, thicker over the shoulders
+      const puff = (a, k) => hoop(11.0, 1.0 + k, a), thick = a => 0.18 + 0.34 * Math.sin(Math.PI * a) + 0.05 * Math.sin(a * 23) + 0.04 * Math.sin(a * 41 + 1);
+      for (let i = 0; i < 1500; i++) { if (i % 60 === 0) yield; const a = r(), k = r() * thick(a) - 0.02, p = puff(a, k), l = this.light('mid', p[0], p[1]); put(c, r, 'leaves', p[0], p[1], 0.022 + r() * 0.008, Math.max(0.10, 0.62 * l * (1 - k * 0.5) + 0.10 * k)); }
+      for (let i = 0; i < 780; i++) { if (i % 20 === 0) yield; const a = r(), bunch = Math.sin(a * 37) + Math.sin(a * 61 + 2) + Math.sin(a * 17 + r()), k = Math.pow(r(), 0.85) * (thick(a) + 0.03) - 0.04; if (bunch < -0.5 && r() < 0.75) continue; const p = puff(a, k), l = this.light('mid', p[0], p[1]); this.climb(c, r, put, p, 0.009 + r() * 0.011, 0.34 + 0.72 * l * (1 - k * 0.45)); }
+      for (let i = 0; i < 54; i++) { yield; const a = 0.17 + 0.66 * r(), p = puff(a, 0.01 + r() * 0.05), h = 0.030 + r() * 0.034; put(c, r, 'wisteria', p[0], p[1] - h, h, 0.55 + r() * 0.3, pick(r, [[176, 140, 250], [226, 170, 240], [240, 232, 255], [140, 130, 244]])); }        // hanging wisteria
+      for (const s of [-1, 1]) for (let i = 0; i < 60; i++) { const p = spot(s * (W + r() * 0.7), r() * 0.55, 10.8); put(c, r, i % 3 ? 'leaves' : 'blossom', p[0], p[1], 0.014 + r() * 0.006, 0.55, pick(r, PINKS)); }
+    },
+    // What climbs the tunnel: mostly pink blossom, with roses, white clematis and violet mixed in.
+    climb(c, r, put, p, s, l) { const q = r(); if (q < 0.60) put(c, r, 'blossom', p[0], p[1], s, l, pick(r, PINKS)); else if (q < 0.72) put(c, r, 'blossom', p[0], p[1], s, l, pick(r, [[252, 240, 250], [180, 120, 240], [255, 190, 170]])); else if (q < 0.88) put(c, r, 'rose', p[0], p[1], s * 0.78, l, pick(r, KINDS.rose[3])); else put(c, r, r() < 0.6 ? 'cosmos' : 'phlox', p[0], p[1], s * 0.75, l, pick(r, [[250, 240, 255], [160, 120, 246], [240, 120, 190]])); },
+    // The little white garden house: a real block with a gable, a lit window and lights along the eaves.
+    house(c, r) {
+      const X0 = 4.15, X1 = 6.55, Z0 = 12.2, Z1 = 15.0, h = 1.75, top = 2.85, over = 0.22, P = spot, xm = (X0 + X1) / 2, wall = [168, 172, 208], shade = [92, 96, 148];
+      glow(c, P(xm, 1, Z0)[0], 0.09, 0.20, [255, 176, 96], 0.30);
+      poly(c, [P(X0, 0, Z0), P(X0, h, Z0), P(X0, h, Z1), P(X0, 0, Z1)], rgb([64, 66, 112]));
+      for (let i = 1; i < 12; i++) line(c, [P(X0, h * i / 12, Z0), P(X0, h * i / 12, Z1)], 0.0008, rgb([40, 42, 84], 0.8));
+      for (const z of [12.75, 13.75]) { poly(c, [P(X0, 0.65, z), P(X0, 1.4, z), P(X0, 1.4, z + 0.62), P(X0, 0.65, z + 0.62)], rgb([255, 200, 122])); line(c, [P(X0, 1.02, z), P(X0, 1.02, z + 0.62)], 0.0012, rgb([70, 60, 90])); line(c, [P(X0, 0.65, z + 0.31), P(X0, 1.4, z + 0.31)], 0.0012, rgb([70, 60, 90])); }
+      poly(c, [P(X0, 0, Z0), P(X0, h, Z0), P(xm, top, Z0), P(X1, h, Z0), P(X1, 0, Z0)], fade(c, 0.24, 0.02, rgb(mix(shade, wall, 0.25)), rgb(mix(shade, wall, 0.62))));
+      for (let i = 1; i < 18; i++) { const y = top * i / 18, k = y < h ? 1 : (top - y) / (top - h); line(c, [P(xm - (xm - X0) * k, y, Z0), P(xm + (X1 - xm) * k, y, Z0)], 0.0008, rgb([84, 88, 140], 0.7)); }
+      const pane = (a, b, y0, y1, nx, ny) => { const f = [255, 206, 132]; poly(c, [P(a - 0.05, y0 - 0.05, Z0), P(b + 0.05, y0 - 0.05, Z0), P(b + 0.05, y1 + 0.05, Z0), P(a - 0.05, y1 + 0.05, Z0)], rgb([206, 206, 232])); poly(c, [P(a, y0, Z0), P(b, y0, Z0), P(b, y1, Z0), P(a, y1, Z0)], fade(c, P(a, y1, Z0)[1], P(a, y0, Z0)[1], rgb([255, 226, 164]), rgb([244, 168, 90]))); for (let i = 1; i < nx; i++) { const x = a + (b - a) * i / nx; line(c, [P(x, y0, Z0), P(x, y1, Z0)], 0.0013, rgb([196, 196, 224])); } for (let i = 1; i < ny; i++) { const y = y0 + (y1 - y0) * i / ny; line(c, [P(a, y, Z0), P(b, y, Z0)], 0.0013, rgb([196, 196, 224])); } glow(c, P((a + b) / 2, 1, Z0)[0], P(a, (y0 + y1) / 2, Z0)[1], 0.05, f, 0.35); };
+      pane(X0 + 0.28, X0 + 1.02, 0.02, 1.45, 2, 4); pane(X0 + 1.34, X0 + 2.12, 0.62, 1.42, 3, 2); { const p = P(xm, 2.12, Z0); disc(c, p[0], p[1], 0.0125, rgb([206, 206, 232])); disc(c, p[0], p[1], 0.0098, rgb([255, 212, 142])); line(c, [[p[0] - 0.0098, p[1]], [p[0] + 0.0098, p[1]]], 0.0012, rgb([206, 206, 232])); line(c, [[p[0], p[1] - 0.0098], [p[0], p[1] + 0.0098]], 0.0012, rgb([206, 206, 232])); }
+      poly(c, [P(X0 - over, h - 0.18, Z0 - 0.25), P(xm, top + 0.10, Z0 - 0.25), P(xm, top + 0.10, Z1), P(X0 - over, h - 0.18, Z1)], rgb([24, 28, 62]));
+      line(c, [P(X0 - over, h - 0.18, Z0 - 0.25), P(xm, top + 0.10, Z0 - 0.25), P(X1 + over, h - 0.18, Z0 - 0.25)], 0.0068, rgb([44, 48, 96])); line(c, [P(X0 - over, h - 0.13, Z0 - 0.25), P(xm, top + 0.16, Z0 - 0.25), P(X1 + over, h - 0.13, Z0 - 0.25)], 0.0018, rgb([128, 136, 200]));
+      for (let i = 0; i < 90; i++) { const u = r(), y = r() * (0.5 + 0.8 * Math.abs(Math.sin(u * 7))), p = P(X1 - 0.35 + u * 0.5, y * 1.2, Z0 - 0.1); this.put(c, r, i % 3 ? 'leaves' : 'rose', p[0], p[1], i % 3 ? 0.013 : 0.0075, 0.55, pick(r, BEDROSE)); }      // roses climbing the corner
+    },
+    eaves() { const out = []; for (let i = 0; i <= 14; i++) { const u = i / 14, a = Math.abs(u * 2 - 1); out.push(spot(4.0 + 2.75 * u, 2.90 - 1.32 * a - 0.10, 11.9)); } return out; },
+    strings() { const hang = (a, b, sag) => Array.from({ length: 37 }, (_, i) => { const u = i / 36; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - sag * 4 * u * (1 - u)]; }); return [hang([-0.62, 0.33], [-0.06, 0.345], 0.075), hang([0.06, 0.345], [0.405, 0.255], 0.055), hang([-1.20, 0.30], [-0.62, 0.33], 0.08), hang([0.405, 0.255], [0.98, 0.32], 0.07), hang([0.98, 0.32], [1.56, 0.30], 0.08)]; },
+    bulbs() { return this.strings().flatMap(s => s.filter((_, i) => i % 3 === 1).map(p => [p[0], p[1] - 0.005])).concat(this.eaves()); },
+    *near(c, r) {
+      const put = this.put = this.put || florist();
+      yield* this.plant(c, r, put, 'near', this.planting(r, 0, 6.6));
+      this.lamps(c, r, 'near', put);
+    },
+    *front(c, r) {
+      const put = this.put = this.put || florist(), lit = (x, y) => this.light('front', x, y), slope = x => -0.175 + 0.115 * Math.pow(Math.min(1, Math.max(0, (Math.abs(x) - 0.32) / 0.6)), 0.9) + 0.010 * Math.sin(x * 23) + 0.008 * Math.sin(x * 51);
+      for (const [x0, x1] of [[-1.62, -0.30], [0.35, 1.62]]) {
+        const X = () => x0 + (x1 - x0) * r(), items = [];
+        for (let i = 0; i < 500; i++) { const x = X(), d = Math.pow(r(), 0.8) * 0.28; items.push([slope(x) - d + 0.030, () => put(c, r, r() < 0.40 ? 'broad' : 'leaves', x, slope(x) - d, 0.030 + r() * 0.030, lit(x, slope(x) - d) * 0.60)]); }
+        for (let i = 0; i < 60; i++) { const x = X(), d = r() * 0.2; items.push([slope(x) - d, () => put(c, r, r() < 0.55 ? 'fern' : 'grass', x, slope(x) - d - 0.05, 0.10 + r() * 0.07, lit(x, slope(x)) * 0.75)]); }
+        for (let i = 0; i < 70; i++) { const x = X(), d = r() * 0.07, kind = this.pickKind(r, r() < 0.7 ? 'tall' : 'mid', x / 0.10, 3), t = KINDS[kind][0] === 'tall' || kind === 'tulip'; if (t) items.push([slope(x) - d, () => put(c, r, kind, x, slope(x) - d - 0.10, (0.11 + KINDS[kind][1] * 0.060) * (0.85 + r() * 0.3), 0.2 + 0.8 * lit(x, slope(x)), pick(r, KINDS[kind][3]))]); }
+        const taken = []; for (let i = 0; i < 2600 && taken.length < 230; i++) { const x = X(), d = Math.pow(r(), 0.85) * 0.27, kind = this.pickKind(r, d < 0.05 || r() < 0.62 ? 'mid' : 'low', x / 0.11, d / 0.09); if (kind === 'tulip') continue; const [, a, b, cols] = KINDS[kind], s = (a + (b - a) * r()) * 0.265 * (0.8 + r() * 0.5), y = slope(x) - 0.004 - d; if (!taken.every(q => Math.hypot(q[0] - x, q[1] - y) > (q[2] + s) * 0.62)) continue; taken.push([x, y, s]); const n = kind === 'hydrangea' || kind === 'peony' ? 1 : 1 + Math.floor(r() * 3), col = pick(r, cols);
+          items.push([y, () => { for (let j = 0; j < 2; j++) put(c, r, j ? 'leaves' : 'broad', x + (r() - 0.5) * s * 1.4, y - s * 0.5, s * 1.2, lit(x, y) * 0.6); for (let j = 0; j < n; j++) put(c, r, kind, x + (j ? (r() - 0.5) * s * 2.2 : 0), y + (j ? (r() - 0.4) * s * 1.6 : 0), s * (j ? 0.55 + r() * 0.3 : 1), 0.32 + 0.72 * lit(x, y), r() < 0.7 ? col : pick(r, cols), kind === 'hydrangea' ? (r() - 0.5) * 0.6 : kind === 'pansy' ? (r() - 0.5) * 0.7 : null); }]); }
+        for (const q of items.sort((a, b) => b[0] - a[0])) { yield; q[1](); }
       }
     },
     lights() {
-      const out = [[-0.17, 0.046, [1, 0.62, 0.28], 0.35, 0.07, 1], [0.17, 0.046, [1, 0.62, 0.28], 0.35, 0.07, 1], [-0.55, 0.50, [1, 0.62, 0.28], 0.4, 0.11, 1], [0.55, 0.50, [1, 0.62, 0.28], 0.4, 0.11, 1]];
-      ARCH.forEach((p, i) => { if (i % 2 === 0) out.push([p[0] * (i % 4 ? 0.955 : 1.035), p[1] * (i % 4 ? 0.985 : 1.01), [1, 0.76, 0.42], 0.75, 0.010, 1]); });
-      for (let i = 0; i < 70; i++) { const x = ((i * 0.618) % 1 * 2 - 1) * 1.6; out.push([x, 0.045 + ((i * 0.377) % 1) * (0.07 + 0.09 * Math.min(1, Math.abs(x))), [1, 0.74, 0.4], 0.5, 0.0065, 1]); }
+      const out = [], S = this.slides, warm = [1, 0.66, 0.32];
+      this.bulbs().forEach((b, i) => out.push([b[0], b[1], warm, 0.42, 0.011, i % 3 ? 0 : 1, S[2]]));
+      for (const w of ['mid', 'near']) for (const [X, Z, h, lift] of this.LAMPS[w]) { const k = 1 / Math.hypot(X, Z), p = spot(X, lift + h * 0.66, Z); out.push([p[0], p[1], warm, 0.30, 0.42 * k, 1, S[w === 'mid' ? 2 : 3]]); }      // a gentle flicker
+      this.BRIGHT.forEach((b, i) => out.push([b[0], b[1], [0.80, 0.88, 1], 0.50, 0.0085, 2 + (i % 5) * 0.22, 0]));      // the brightest stars twinkle
       return out;
     },
     motes: 'petals'
   };
 
-  // ---- snowy pines ----------------------------------------------------------
-  const SNOW = [128, 146, 190];
+  // ---- city lookout -------------------------------------------------------
+  // A warm evening on a hill above the city. The valley floor is a real plain one unit below your eyes:
+  // X right, Z ahead, Y up from the valley, so things shrink and thicken into a glow towards the horizon.
+  const over = (X, Y, Z) => [Math.atan2(X, Z), (Y - 1) / Math.hypot(X, Z)];
   const pines = {
-    label: 'snowy pines', water: 0, lit: 0.75, stars: 1, low: [0.036, 0.070, 0.118], top: [0.006, 0.014, 0.036], haze: [0.030, 0.050, 0.070], ground: [0.10, 0.13, 0.21],
-    back(c, r) {
-      const far = peaks(r, 0.135, 0.055), mid = terrain(r, 0.05, 0.014, 0.6);
-      land(c, x => far(x), fade(c, 0.22, 0.02, rgb([62, 76, 118]), rgb([36, 48, 82])));
-      snowcaps(c, r, far, 0.07, rgb([98, 114, 162], 0.7));
-      for (let x = -L; x < L; x += 0.013 + r() * 0.012) pine(c, r, x, mid(x) - 0.03, 0.05 + r() * 0.045, [23, 36, 58], [70, 86, 128]);
-      land(c, x => mid(x) - 0.025, rgb([58, 74, 116]));
-      for (let x = -L; x < L; x += 0.03 + r() * 0.05) if (Math.abs(x) > 0.16) pine(c, r, x, -0.006 - r() * 0.012, 0.09 + r() * 0.08 + Math.abs(x) * 0.05, [15, 27, 44], [92, 110, 156]);
-      const drift = terrain(r, -0.012, 0.005, 0.5);
-      land(c, x => drift(x), fade(c, 0.0, -0.4, rgb([82, 100, 146]), rgb([44, 56, 92])));
+    label: 'city lookout', tilt: 0.17, upright: 1, water: 0, lit: 1.25, stars: 1, low: [0.125, 0.085, 0.215], top: [0.016, 0.022, 0.082], haze: [0.170, 0.080, 0.085], ground: [0.020, 0.020, 0.050],
+    layers: ['far', 'mid', 'near'], behind: 2, away: 46, raise: 3, slides: [0, 0.010, 0.050], frontSlide: 0.14,
+    *far(c, r) {
+      for (let i = 0; i < 26; i++) { const x = (r() * 2 - 1) * L, y = 0.09 + Math.pow(r(), 1.3) * 0.36; c.save(); c.translate(x, y); c.scale(1, 0.09 + r() * 0.05); glow(c, 0, 0, 0.22 + r() * 0.30, pick(r, [[196, 110, 150], [130, 92, 180], [232, 140, 120]]), 0.16 * (1 - y)); c.restore(); }
+{ const M = [0.67, 0.47], R = 0.024, t = 0.75; glow(c, M[0], M[1], 0.20, [255, 214, 190], 0.20); c.save(); c.translate(M[0], M[1]); c.rotate(-0.5); c.beginPath(); c.arc(0, 0, R, Math.PI / 2, -Math.PI / 2, false); c.bezierCurveTo(-R * t, -R * 0.62, -R * t, R * 0.62, 0, R); c.fillStyle = rgb([255, 240, 214]); c.fill(); c.restore(); }
+      for (const [base, amp, a, b] of [[0.066, 0.020, [92, 62, 116], [128, 78, 118]], [0.040, 0.015, [62, 46, 96], [98, 64, 108]], [0.018, 0.009, [42, 34, 76], [80, 54, 96]]]) { yield; const f = terrain(r, base, amp, 0.52); land(c, x => Math.max(0.004, f(x) + 0.012 * Math.abs(x)), fade(c, base + amp, 0, rgb(a), rgb(b))); for (let i = 0; i < 46; i++) { const x = (r() * 2 - 1) * L, y = (f(x) + 0.012 * Math.abs(x)) * r() * 0.7; if (y > 0.003) disc(c, x, y, 0.0009 + r() * 0.0008, rgb([255, 206, 150], 0.35 + 0.4 * r())); } }
     },
-    front(c, r) {
-      const near = terrain(r, -0.125, 0.012, 0.5);
-      const snow = x => near(x) + 0.05 * Math.min(1, x * x);
-      for (const side of [-1, 1]) {
-        for (const [x, h, k] of [[1.42, 1.05, 0.5], [1.18, 0.86, 0.4], [1.0, 1.12, 0.25], [0.83, 0.74, 0.1], [0.68, 0.40, 0]]) pine(c, r, side * (x + (r() - 0.5) * 0.07), -0.22 + k * 0.05, h * (0.92 + r() * 0.16), mix([12, 24, 36], [7, 15, 26], k), mix(SNOW, [70, 84, 124], k));
-        pine(c, r, side * (0.545 + r() * 0.03), -0.17, 0.17 + r() * 0.05, [14, 27, 39], SNOW);
+    RIVER: Z => -1.4 + 1.5 * Math.sin(Z * 0.33 + 0.4) + 0.10 * Z,
+    *mid(c, r) {
+      c.fillStyle = fade(c, 0.004, -0.46, rgb([112, 72, 108]), rgb([14, 15, 36])); c.fillRect(-L, BOTTOM, 2 * L, 0.004 - BOTTOM);
+      c.fillStyle = fade(c, 0.0, -0.09, rgb([72, 48, 92], 0), rgb([24, 21, 52], 0.95)); c.fillRect(-L, BOTTOM, 2 * L, -0.012 - BOTTOM);
+      const wet = (X, Z) => Math.abs(X - this.RIVER(Z)) < 0.42 + 0.03 * Z, parks = Array.from({ length: 16 }, () => [(r() * 2 - 1) * 12, 3.5 + r() * 12, 0.35 + r() * 0.6]), park = (X, Z) => parks.some(([a, b, s]) => Math.hypot(X - a, Z - b) < s), busy = (X, Z) => Math.exp(-((X - 1.0) ** 2 + (Z - 8.4) ** 2) / 14);
+      const amber = [[255, 190, 112], [255, 170, 86], [255, 214, 156], [255, 236, 206], [255, 150, 80]], cool = [[200, 222, 255], [150, 220, 232], [255, 150, 190]];
+      // the river, holding a little of the sky
+      { const Zs = Array.from({ length: 70 }, (_, i) => 3 * Math.pow(15, i / 69)), w = Z => 0.42 + 0.03 * Z; poly(c, [...Zs.map(Z => over(this.RIVER(Z) - w(Z), 0, Z)), ...Zs.slice().reverse().map(Z => over(this.RIVER(Z) + w(Z), 0, Z))], fade(c, -0.03, -0.30, rgb([128, 82, 124]), rgb([30, 32, 74])));
+        for (let i = 0; i < 420; i++) { const Z = 3 * Math.pow(12, r()), X = this.RIVER(Z) + (r() * 2 - 1) * w(Z) * 0.92, p = over(X, 0, Z), s = 0.05 / Z; line(c, [[p[0] - s, p[1]], [p[0] + s, p[1]]], 0.0009, rgb(pick(r, [[236, 160, 140], [160, 130, 200], [255, 200, 130]]), 0.10 + 0.30 * r())); } }
+      // low roofs, far to near
+      const homes = []; for (let i = 0; i < 3600; i++) { const Z = 3 * Math.pow(6, Math.pow(r(), 0.8)), X = (r() * 2 - 1) * Z * 3.2; if (!wet(X, Z) && !park(X, Z)) homes.push([X, Z]); }
+      homes.sort((a, b) => Math.hypot(...b) - Math.hypot(...a)); let count = 0;
+      for (const [X, Z] of homes) {
+        if (count++ % 60 === 0) yield; const b = busy(X, Z), w = 0.05 + r() * 0.07, h = 0.022 + r() * 0.035 + b * r() * 0.13, d = 0.06 + r() * 0.05, near = Math.min(1, 6 / Z), base = mix([74, 52, 92], pick(r, [[34, 30, 66], [42, 33, 68], [30, 32, 70]]), near);
+        poly(c, [over(X - w, h, Z), over(X + w, h, Z), over(X + w, h, Z + d), over(X - w, h, Z + d)], rgb(mix(base, [150, 104, 140], 0.24))); poly(c, [over(X - w, 0, Z), over(X + w, 0, Z), over(X + w, h, Z), over(X - w, h, Z)], rgb(base));
+        const s = X > 0 ? X - w : X + w; poly(c, [over(s, 0, Z), over(s, h, Z), over(s, h, Z + d), over(s, 0, Z + d)], rgb(mix(base, [8, 8, 26], 0.4)));
+        const n = 1 + Math.floor(h * 60 * r()); for (let i = 0; i < n; i++) { const p = over(X + (r() * 1.7 - 0.85) * w, h * (0.2 + 0.65 * r()), Z), q = 0.0065 / Z; c.fillStyle = rgb(pick(r, amber), 0.55 + 0.45 * r()); c.fillRect(p[0] - q, p[1] - q, q * 2, q * 2.3); }
       }
-      land(c, snow, fade(c, -0.08, -0.42, rgb([112, 130, 176]), rgb([54, 68, 108])));
-      for (let i = 0; i < 26; i++) { const x = (r() * 2 - 1) * L, y = -0.17 - r() * 0.24; c.save(); c.translate(x, y); c.scale(1, 0.16); glow(c, 0, 0, 0.16 + r() * 0.2, r() < 0.5 ? [38, 50, 86] : [150, 168, 212], 0.26); c.restore(); }
-      for (let i = 0; i < 17; i++) { const u = i / 16, y = -0.135 - 0.31 * u * u, x = 0.05 * Math.sin(u * 4) - 0.05, s = 0.004 + 0.014 * u; for (const q of [-1, 1]) disc(c, x + q * (0.012 + 0.032 * u) + (i % 2) * 0.006, y + (q > 0 ? 0.004 : 0) * u, s, rgb([48, 60, 100]), s * 0.5); }   // two sets of footprints
-      lantern(c, 0.23, -0.118, 0.017); glow(c, 0.23, -0.15, 0.24, [255, 176, 92], 0.32);
+      // street lights in a slightly turned grid, dissolving into shimmer far away
+      const turn = 0.30, ct = Math.cos(turn), st = Math.sin(turn); let n = 0;
+      for (const [along, gap] of [[0, 0.52], [1, 0.62]]) for (let k = -46; k <= 46; k++) { if (n++ % 4 === 0) yield; const main = k % 5 === 0, tone = pick(r, amber); for (let q = -30; q < 30; q += main ? 0.105 : 0.19) { const u = k * gap, v = q + r() * 0.04, a = along ? u : v, b = along ? v : u, X = a * ct - b * st, Z = a * st + b * ct + 9; if (Z < 2.9 || Z > 30 || Math.abs(X) > Z * 4 || park(X, Z) || (wet(X, Z) && !main)) continue; const D = Math.hypot(X, Z), ends = Math.abs(along ? X * ct + Z * st : X * st - Z * ct) / D < 0.22; if (ends && (D < 15 || r() < 0.78)) continue; const p = over(X, 0.018, Z), s = Math.max(0.00055, (main ? 0.0074 : 0.0056) / D), al = Math.min(1, 0.35 + busy(X, Z) * 0.5 + (main ? 0.25 : 0)) * (0.55 + 0.45 * r()) * Math.min(1, 14 / D); if (main && D < 13 && !ends) disc(c, p[0], p[1], s * 3.2, rgb(tone, 0.10)); disc(c, p[0], p[1], s, rgb(r() < 0.07 ? pick(r, cool) : tone, al)); } }
+      for (let i = 0; i < 5200; i++) { if (i % 700 === 0) yield; const D = 12 * Math.pow(7, r()), az = (r() * 2 - 1) * L, y = -1 / D; disc(c, az, y + 0.0012, 0.00050 + r() * 0.0007, rgb(r() < 0.12 ? pick(r, cool) : pick(r, amber), 0.18 + 0.55 * r())); }
+      // two lit bridges
+      for (const [Z0, slope] of [[5.4, 0.16], [9.2, -0.10]]) {
+        const X0 = this.RIVER(Z0), w = 0.42 + 0.03 * Z0 + 0.22, P = (u, y) => over(X0 + u * w, y, Z0 + u * w * slope), wood = rgb([46, 36, 70]); line(c, [P(-1, 0.05), P(1, 0.05)], 0.020 / Z0, wood);
+        for (const t of [-0.45, 0.45]) line(c, [P(t, -0.01), P(t, 0.27)], 0.022 / Z0, rgb([86, 62, 104]));
+        const cable = u => 0.07 + 0.19 * Math.pow(Math.abs(Math.abs(u) - 0.45 > 0 ? (1 - Math.abs(u)) / 0.55 : Math.abs(u) / 0.45), 1.7); for (let i = -20; i <= 20; i++) { const u = i / 20; if (i % 2 === 0) line(c, [P(u, 0.05), P(u, cable(u))], 0.0006, rgb([150, 110, 140], 0.6)); const p = P(u, cable(u)), q = P(u, 0.06); disc(c, p[0], p[1], 0.0080 / Z0, rgb([255, 226, 180])); disc(c, q[0], q[1], 0.0078 / Z0, rgb([255, 186, 110])); const m = P(u, -0.03); c.fillStyle = rgb([255, 180, 110], 0.22); c.fillRect(m[0] - 0.0007, m[1] - 0.010, 0.0014, 0.010); }
+      }
+      // downtown, standing up into the glow
+      { const g = over(1.0, 0.3, 8.4); c.save(); c.translate(g[0], -0.035); c.scale(1, 0.42); glow(c, 0, 0, 0.62, [255, 150, 110], 0.42); c.restore(); }
+      const T = []; for (let i = 0; i < 74; i++) { const a = r() * TAU, d = Math.sqrt(r()), X = 1.0 + Math.cos(a) * d * 2.7, Z = 8.5 + Math.sin(a) * d * 1.7; if (!wet(X, Z)) T.push([X, Z, 0.12 + r() * 0.09, (0.13 + 0.62 * Math.pow(1 - d, 1.1) + Math.pow(r(), 2) * 0.50), Math.floor(r() * 5)]); }
+      T.push([0.86, 8.3, 0.17, 1.42, 9], [1.55, 8.0, 0.16, 1.20, 8], [0.30, 8.7, 0.17, 1.08, 7]);
+      for (const [X, Z, w, h, kind] of T.sort((a, b) => b[1] - a[1])) {
+        yield; const d = w * 1.3, deep = Math.min(1, (Z - 6.6) / 4), face = mix(pick(r, [[26, 24, 58], [34, 27, 62], [22, 27, 60]]), [84, 58, 104], deep * 0.45), s = X > 0 ? X - w : X + w, B = (x, y, z) => over(x, y, z);
+        poly(c, [B(s, 0, Z), B(s, h, Z), B(s, h, Z + d), B(s, 0, Z + d)], fade(c, B(X, h, Z)[1], B(X, 0, Z)[1], rgb(mix(face, [10, 8, 34], 0.45)), rgb(mix(face, [120, 64, 84], 0.18)))); poly(c, [B(X - w, 0, Z), B(X + w, 0, Z), B(X + w, h, Z), B(X - w, h, Z)], fade(c, B(X, h, Z)[1], B(X, 0, Z)[1], rgb(face), rgb(mix(face, [190, 100, 96], 0.22))));
+        const nx = Math.max(3, Math.round(w * 44)), ny = Math.round(h * 30), warm = pick(r, amber.slice(0, 4)), fill = 0.20 + 0.30 * r(); for (let i = 0; i < nx; i++) for (let j = 1; j < ny; j++) if (r() < fill) { const p = B(X - w + (i + 0.28) / nx * 2 * w, h * j / ny, Z), q = B(X - w + (i + 0.78) / nx * 2 * w, h * (j + 0.52) / ny, Z); c.fillStyle = rgb(r() < 0.10 ? pick(r, cool) : warm, 0.35 + 0.6 * r()); c.fillRect(p[0], p[1], q[0] - p[0], q[1] - p[1]); }
+        for (let j = 1; j < ny; j++) if (r() < 0.5) { const p = B(s, h * j / ny, Z + d * (0.2 + 0.5 * r())); c.fillStyle = rgb(warm, 0.30 + 0.3 * r()); c.fillRect(p[0], p[1], 0.0011, 0.0016); }
+        const top = B(X, h, Z), k = 1 / Z; line(c, [B(X - w, h, Z), B(X + w, h, Z)], 0.0011, rgb([255, 196, 160], 0.55));
+        if (kind === 9) { poly(c, [B(X - w * 0.6, h, Z), B(X + w * 0.6, h, Z), B(X + w * 0.4, h + 0.12, Z), B(X - w * 0.4, h + 0.12, Z)], rgb(face)); poly(c, [B(X - w * 0.34, h + 0.12, Z), B(X + w * 0.34, h + 0.12, Z), B(X, h + 0.42, Z)], rgb([255, 190, 130])); line(c, [B(X, h + 0.38, Z), B(X, h + 0.56, Z)], 0.0014, rgb([255, 226, 190])); glow(c, top[0], top[1] + 0.03, 0.055, [255, 190, 120], 0.55); }
+        else if (kind === 8) { for (let i = 0; i < 3; i++) line(c, [B(X - w, h - 0.05 - i * 0.05, Z), B(X + w, h - 0.05 - i * 0.05, Z)], 0.0016, rgb([110, 226, 226], 0.9)); glow(c, top[0], top[1], 0.045, [90, 210, 220], 0.38); line(c, [B(X, h, Z), B(X, h + 0.24, Z)], 0.0014, rgb([200, 170, 210])); }
+        else if (kind === 7) { c.beginPath(); c.ellipse(top[0], top[1], w * 0.62 / 8.7, w * 0.62 / 8.7, 0, 0, Math.PI); c.fillStyle = fade(c, top[1] + 0.012, top[1], rgb([190, 96, 140]), rgb([255, 176, 190])); c.fill(); glow(c, top[0], top[1], 0.035, [255, 130, 170], 0.32); line(c, [[top[0], top[1] + 0.012], [top[0], top[1] + 0.030]], 0.0011, rgb([230, 170, 190])); }
+        else if (kind < 2) line(c, [B(X, h, Z), B(X, h + 0.09 + r() * 0.08, Z)], 0.0010, rgb([150, 110, 150]));
+      }
+      c.save(); c.translate(0.12, -0.075); c.scale(1, 0.14); glow(c, 0, 0, 0.8, [255, 160, 120], 0.24); c.restore();
+      for (let i = 0; i < 14; i++) { const x = (r() * 2 - 1) * L; c.save(); c.translate(x, -0.022 - r() * 0.03); c.scale(1, 0.06); glow(c, 0, 0, 0.40, [236, 150, 150], 0.13); c.restore(); }
     },
-    lights: () => [[0.23, -0.118, [1, 0.62, 0.28], 0.45, 0.11, 1]], motes: 'snow'
+    // wooded slopes falling away on both sides, with a few lit houses
+    *near(c, r) {
+      const slope = terrain(r, 0, 0.010, 0.6), edge = x => -0.335 + 0.335 * Math.pow(Math.min(1.25, Math.max(0, (Math.abs(x + 0.02) - 0.30) / 0.95)), 1.25) + slope(x);
+      for (const [drop, size, col, lift] of [[0, 0.055, [34, 32, 62], [84, 62, 92]], [-0.055, 0.075, [24, 28, 50], [62, 58, 82]], [-0.12, 0.10, [16, 23, 38], [44, 54, 66]]]) { land(c, x => edge(x) + drop - size * 0.25, rgb(mix(col, [8, 10, 22], 0.45))); for (let x = -L, i = 0; x < L; x += size * 0.30, i++) {
+        if (i % 10 === 0) yield; if (Math.abs(x) < 0.26) continue; const y = edge(x) + drop - size * 0.35 + (r() - 0.5) * 0.02, h = size * (0.8 + r() * 0.7), tone = mix(col, lift, r() * 0.5);
+        if (r() < 0.38) pine(c, r, x, y, h * 1.2, tone); else { roundTree(c, r, x, y, h, tone); for (let j = 0; j < 16; j++) disc(c, x + (r() - 0.62) * h * 0.5, y + h * (0.70 + r() * 0.26), h * 0.026, rgb(mix(tone, [190, 128, 122], 0.12 + 0.14 * r())), h * 0.017, r() * 3); }
+        if (r() < 0.07 && drop > -0.1) { const s = size * 0.20, hy = y + size * 0.15; glow(c, x, hy + s * 0.5, s * 4, [255, 176, 96], 0.4); poly(c, [[x - s, hy], [x + s, hy], [x + s, hy + s], [x, hy + s * 1.7], [x - s, hy + s]], rgb([44, 32, 48])); c.fillStyle = rgb([255, 206, 130]); c.fillRect(x - s * 0.55, hy + s * 0.25, s * 0.42, s * 0.5); c.fillRect(x + s * 0.15, hy + s * 0.25, s * 0.42, s * 0.5); }
+      } }
+    },
+    UP: 0.050, LEDGE: x => -0.300 + 0.055 * Math.pow(Math.abs(x), 1.4) + 0.006 * Math.sin(x * 9 + 1) + 0.004 * Math.sin(x * 23),
+    FIRE: [0.150, -0.315], LAMPS: [],
+    // The tree on the left, its string lights, and the short run to a post.
+    TREE: [-0.86, -0.31],
+    strands() { const [x, y] = this.TREE, hang = (a, b, sag, n) => Array.from({ length: n }, (_, i) => { const u = i / (n - 1); return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - sag * 4 * u * (1 - u)]; }); return [hang([x + 0.05, y + 0.42], [-0.385, 0.005], 0.050, 13), hang([x - 0.27, y + 0.50], [x + 0.02, y + 0.63], 0.034, 8), hang([x + 0.02, y + 0.63], [x + 0.29, y + 0.53], 0.036, 8), hang([x - 0.20, y + 0.74], [x + 0.16, y + 0.72], 0.028, 8), Array.from({ length: 11 }, (_, i) => [x + Math.sin(i * 1.75) * 0.021, y + 0.045 + i * 0.029])]; },
+    *front(c, r) {
+      const put = this.put = this.put || florist(), [fx, fy] = this.FIRE, lit = (x, y) => Math.min(1, 0.20 + 0.85 * Math.exp(-((x - fx) ** 2 + ((y - fy) * 1.6) ** 2) / 0.055) + 0.42 * Math.exp(-((x + 0.80) ** 2 + (y - 0.05) ** 2) / 0.16)), G = this.LEDGE;
+      c.fillStyle = rgb([17, 22, 32]); c.fillRect(-L, BOTTOM, 2 * L, 0.12); c.translate(0, this.UP);
+      land(c, G, fade(c, -0.25, -0.46, rgb([40, 46, 56]), rgb([17, 22, 32])));
+      for (let i = 0; i < 5200; i++) { if (i % 400 === 0) yield; const x = (r() * 2 - 1) * L, d = Math.pow(r(), 1.2) * 0.17, y = G(x) - d, s = 0.010 + d * 0.16; line(c, [[x, y], [x + (r() - 0.5) * s * 0.9, y + s * (0.7 + r() * 0.6)]], 0.0013 + d * 0.006, rgb(night(mix([58, 100, 66], [136, 140, 82], r()), lit(x, y) * 0.95), 0.85)); }
+      c.save(); c.translate(fx, fy); c.scale(1, 0.32); glow(c, 0, 0, 0.50, [255, 150, 70], 0.50); c.restore();
+      // blanket
+      { const B = (u, v) => [-0.115 + (u - 0.5) * (0.30 + 0.07 * (1 - v)), -0.384 + 0.066 * v]; poly(c, [B(0, 0), B(1, 0), B(1, 1), B(0, 1)], rgb([164, 62, 66])); for (let i = 1; i < 8; i++) { poly(c, [B((i - 0.22) / 8, 0), B((i + 0.22) / 8, 0), B((i + 0.22) / 8, 1), B((i - 0.22) / 8, 1)], rgb([240, 206, 176], 0.40)); if (i < 5) poly(c, [B(0, (i - 0.22) / 5), B(1, (i - 0.22) / 5), B(1, (i + 0.22) / 5), B(0, (i + 0.22) / 5)], rgb([244, 214, 184], 0.36)); } for (let i = 0; i <= 40; i++) { const p = B(i / 40, 0); line(c, [p, [p[0], p[1] - 0.006]], 0.0014, rgb([232, 190, 160])); } }
+      // two chairs side by side, a throw over one, two mugs between them
+      for (const [x, wood] of [[-0.205, [150, 92, 66]], [-0.045, [138, 84, 64]]]) { c.save(); c.translate(x, -0.352); c.scale(1, 0.24); disc(c, 0, 0, 0.075, rgb([6, 8, 16], 0.55)); c.restore(); chair(c, x, -0.352, 0.128, wood, rgb([54, 32, 34])); line(c, [[x + 0.052, -0.33], [x + 0.050, -0.238]], 0.0026, rgb([255, 176, 110], 0.55)); }
+      { const x = -0.205, y = -0.352; poly(c, [[x - 0.054, y + 0.124], [x + 0.012, y + 0.131], [x + 0.014, y + 0.052], [x - 0.046, y + 0.044]], rgb([206, 142, 96])); for (let i = 0; i < 4; i++) line(c, [[x - 0.052 + i * 0.002, y + 0.108 - i * 0.017], [x + 0.013, y + 0.115 - i * 0.017]], 0.0036, rgb(i % 2 ? [246, 222, 190] : [168, 82, 78])); for (let i = 0; i <= 12; i++) { const u = i / 12; line(c, [[x - 0.046 + 0.060 * u, y + 0.045 + 0.008 * u], [x - 0.046 + 0.060 * u, y + 0.036 + 0.008 * u]], 0.0015, rgb([246, 222, 190])); } }
+      { const x = -0.125, y = -0.345; poly(c, [[x - 0.022, y + 0.032], [x + 0.022, y + 0.032], [x + 0.020, y + 0.038], [x - 0.020, y + 0.038]], rgb([176, 112, 76])); for (const q of [-1, 1]) line(c, [[x + q * 0.016, y], [x + q * 0.014, y + 0.032]], 0.004, rgb([90, 54, 46])); for (const [q, col] of [[-0.009, [240, 226, 206]], [0.009, [214, 104, 110]]]) { c.fillStyle = rgb(col); c.fillRect(x + q - 0.0055, y + 0.038, 0.011, 0.013); disc(c, x + q, y + 0.051, 0.0055, rgb(mix(col, [70, 30, 20], 0.6)), 0.0016); for (let j = 0; j < 3; j++) disc(c, x + q + Math.sin(j * 1.7) * 0.003, y + 0.058 + j * 0.008, 0.004 + j * 0.0015, rgb([255, 236, 220], 0.10)); } }
+      // the fire in its ring of stones
+      for (let i = 0; i < 9; i++) { const a = Math.PI * (i + 0.5) / 9; disc(c, fx + Math.cos(a) * 0.050, fy + Math.sin(a) * 0.016, 0.0115, rgb(mix([96, 70, 70], [186, 120, 86], r() * 0.5)), 0.0085); }
+      for (const [a, b] of [[-0.030, 0.024], [0.032, -0.022], [-0.012, 0.030]]) line(c, [[fx + a, fy - 0.002], [fx + b, fy + 0.016]], 0.0085, rgb([92, 48, 36]));
+      glow(c, fx, fy + 0.03, 0.15, [255, 150, 60], 0.60); const flame = (x, y, w, h, col, a, lean) => { const g = c.createLinearGradient(0, y + h, 0, y); g.addColorStop(0, rgb(col, 0)); g.addColorStop(0.35, rgb(col, a * 0.8)); g.addColorStop(1, rgb(col, a)); c.beginPath(); c.moveTo(x + lean, y + h); c.bezierCurveTo(x + w * 0.5 + lean * 0.5, y + h * 0.62, x + w * 1.25, y + h * 0.32, x + w * 0.55, y); c.lineTo(x - w * 0.55, y); c.bezierCurveTo(x - w * 1.25, y + h * 0.30, x - w * 0.2, y + h * 0.60, x + lean, y + h); c.fillStyle = g; c.fill(); };
+      for (const [dx, w, h, l] of [[-0.016, 0.014, 0.058, -0.006], [0.015, 0.014, 0.064, 0.007], [0, 0.021, 0.090, 0.003]]) flame(fx + dx, fy + 0.004, w, h, [255, 116, 34], 0.92, l); for (const [dx, w, h] of [[-0.008, 0.011, 0.040], [0.007, 0.012, 0.052]]) flame(fx + dx, fy + 0.004, w, h, [255, 204, 92], 0.95, 0.002); flame(fx, fy + 0.004, 0.009, 0.028, [255, 246, 206], 0.95, 0);
+      for (let i = 0; i < 9; i++) { const a = Math.PI * (1 + (i + 0.5) / 9), l = 0.35 + 0.5 * r(); disc(c, fx + Math.cos(a) * 0.054, fy + Math.sin(a) * 0.019, 0.0135, rgb(mix([54, 46, 62], [204, 128, 86], l * 0.55)), 0.0100); disc(c, fx + Math.cos(a) * 0.052, fy + Math.sin(a) * 0.017 + 0.004, 0.008, rgb([255, 180, 110], 0.28), 0.004); }
+      // wildflowers along the edge, thicker to the sides
+      const spots = []; for (let i = 0; i < 400; i++) { const x = (r() * 2 - 1) * L, side = Math.min(1, Math.max(0, (Math.abs(x + 0.02) - 0.26) / 0.5)); if (r() > 0.10 + 0.90 * side) continue; if (Math.abs(x - fx) < 0.09 || (x > -0.33 && x < 0.07)) continue; spots.push([x, G(x) - r() * 0.13, side]); }
+      for (const [x, y, side] of spots.sort((a, b) => b[1] - a[1])) { yield; const near = 1 + (G(x) - y) * 4, l = lit(x, y); put(c, r, r() < 0.6 ? 'grass' : 'fern', x, y - 0.012, (0.05 + 0.03 * r()) * near * (0.6 + 0.5 * side), l * 0.8); const kind = pick(r, ['lavender', 'daisy', 'cosmos', 'daisy', 'bluebell', 'anemone', 'lavender', 'tulip']), K = KINDS[kind], tall = K[1] > 0.3; if (tall) put(c, r, kind, x, y - 0.010, (0.055 + 0.035 * r()) * near, l + 0.12, pick(r, K[3])); else { const h = 0.022 + r() * 0.030, sx = x + (r() - 0.5) * 0.012; line(c, [[x, y - 0.01], [sx, y + h * near]], 0.0016, rgb(night([74, 112, 72], l))); put(c, r, kind, sx, y + h * near, (0.0085 + r() * 0.004) * near, l + 0.22, pick(r, K[3])); } }
+      // the tree, with lights strung through it
+      const [tx, ty] = this.TREE, bark = [96, 62, 58]; poly(c, [[tx - 0.052, ty - 0.03], [tx - 0.026, ty + 0.10], [tx - 0.030, ty + 0.40], [tx + 0.022, ty + 0.40], [tx + 0.022, ty + 0.10], [tx + 0.050, ty - 0.03]], fade(c, ty + 0.4, ty, rgb([62, 44, 56]), rgb(bark))); poly(c, [[tx + 0.004, ty], [tx + 0.006, ty + 0.38], [tx + 0.022, ty + 0.40], [tx + 0.022, ty + 0.10], [tx + 0.050, ty - 0.03]], rgb([176, 104, 74], 0.42));
+      for (const [a, l] of [[2.35, 0.26], [1.95, 0.32], [1.45, 0.34], [1.0, 0.30], [0.62, 0.24]]) line(c, [[tx, ty + 0.34], [tx + Math.cos(a) * l * 0.55, ty + 0.36 + Math.sin(a) * l * 0.5], [tx + Math.cos(a) * l, ty + 0.36 + Math.sin(a) * l]], 0.012, rgb([58, 40, 50]));
+      for (let i = 0; i < 26; i++) { const x = tx + (r() - 0.5) * 0.15, y = ty - 0.03 - r() * 0.025; put(c, r, i % 3 ? 'grass' : 'fern', x, y - 0.012, 0.05 + r() * 0.03, 0.55); }
+      const blobs = Array.from({ length: 24 }, () => { const a = r() * TAU, d = Math.sqrt(r()); return [tx + Math.cos(a) * d * 0.30, ty + 0.60 + Math.sin(a) * d * 0.17, 0.070 + r() * 0.045]; }), glows = this.strands().flat(); for (const t of this.strands().slice(1, 4)) t.forEach((p, i) => { if (i % 2 === 0 || i === t.length - 1) blobs.push([p[0], p[1] + 0.012, 0.062]); });
+      for (const [x, y, s] of blobs.sort((a, b) => b[1] - a[1])) for (let i = 0; i < 84; i++) { if (i % 14 === 0) yield; const a = r() * TAU, d = Math.sqrt(r()) * s, px = x + Math.cos(a) * d, py = y + Math.sin(a) * d * 0.85; let l = 0.16 + 0.16 * Math.max(0, Math.sin(a)); for (const g of glows) l += 0.32 * Math.exp(-((g[0] - px) ** 2 + (g[1] - py) ** 2) / 0.0011); put(c, r, 'leaves', px, py, 0.0125 + r() * 0.008, Math.min(0.92, l)); }
+      // the post the string ends on
+      { const x = -0.385; line(c, [[x, G(x) - 0.03], [x, 0.018]], 0.0095, rgb([84, 54, 52])); line(c, [[x + 0.003, G(x) - 0.03], [x + 0.003, 0.018]], 0.0030, rgb([190, 118, 80], 0.6)); for (let i = 0; i < 26; i++) { const u = r(), y = G(x) + (0.31) * u; put(c, r, i % 4 ? 'leaves' : 'rose', x + Math.sin(u * 19) * 0.009, y, i % 4 ? 0.010 : 0.0075, 0.55, pick(r, KINDS.rose[3])); } }
+      for (const s of this.strands()) line(c, s, 0.0013, rgb([26, 20, 30])); for (const [x, y] of glows) { glow(c, x, y - 0.005, 0.034, [255, 184, 100], 0.46); disc(c, x, y - 0.005, 0.0044, rgb([255, 234, 184])); }
+      c.translate(0, -this.UP);
+    },
+    lights() {
+      const out = [], F = this.frontSlide, U = this.UP, fx = this.FIRE[0], fy = this.FIRE[1] + U, warm = [1, 0.62, 0.30]; this.strands().flat().forEach((p, i) => out.push([p[0], p[1] - 0.005 + U, [1, 0.70, 0.36], 0.40, 0.014, i % 3 ? 0 : 1, F]));
+      out.push([fx, fy + 0.03, [1, 0.50, 0.18], 0.50, 0.10, 1, F], [fx - 0.008, fy + 0.045, [1, 0.62, 0.24], 0.40, 0.050, 2.6, F], [fx + 0.010, fy + 0.055, [1, 0.56, 0.20], 0.40, 0.044, 3.3, F]);
+      for (let i = 0; i < 12; i++) out.push([fx + Math.sin(i * 2.3) * 0.030, fy + 0.07 + i * 0.013, [1, 0.55, 0.22], 0.9 - i * 0.05, 0.0034, 2 + (i * 0.37) % 1.6, F]);      // sparks
+      for (const [X, Y, Z, col] of [[0.86, 1.98, 8.3, [1, 0.2, 0.15]], [1.55, 1.44, 8.0, [1, 0.2, 0.15]]]) { const p = over(X, Y, Z); out.push([p[0], p[1], col, 0.9, 0.0075, 2.1, this.slides[1]]); }
+      for (let i = 0; i < 60; i++) { const D = 5 + (i * 7.3) % 16, az = -1.2 + (i * 0.6180) % 1 * 2.4; out.push([az, -1 / D + 0.002, i % 7 ? warm : [0.6, 0.85, 1], 0.55, 0.0036, 2 + (i % 6) * 0.3, this.slides[1]]); }      // the city twinkles
+      return out;
+    },
+    motes: null
   };
 
   return { L, BOTTOM, TOP: 1.14, list: { lake, rooftop, garden, pines } };
