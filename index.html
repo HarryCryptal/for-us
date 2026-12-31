@@ -125,7 +125,7 @@
 </form></div>
 
 <script src="mqtt.min.js"></script>
-<script src="scenes.js?v=6"></script>
+<script src="scenes.js?v=7"></script>
 <script src="ambience.js?v=3"></script>
 <script>
 'use strict';
@@ -464,12 +464,14 @@ addEventListener('resize', resize); resize();
 const EYE = [0, 6, 72];
 let sceneState = { s: 'lake', rev: 0, by: '' };          // what both of you chose
 const cam = { away: 0, raise: 0, far: new Float32Array(16), farMirror: new Float32Array(16), look: SkyScenes.list[sceneState.s], tilt: 0.33, up: 0, yaw: 0, pitch: 0, ty: 0, tp: 0, r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, -1], vp: new Float32Array(16) };
+// Looking down any further would show where the painted ground ends. It depends on the shape of the window.
+const lowest = () => { const edge = -SkyScenes.BOTTOM - 0.006; return cam.look.upright ? Math.atan(1 / FY - edge) : Math.atan(1 / FY) - Math.atan(edge); };
 function updateCam(dt) {
   const ease = 1 - Math.exp(-dt * 7);
   cam.yaw += (cam.ty - cam.yaw) * ease; cam.pitch += (cam.tp - cam.pitch) * ease;
   cam.tilt += ((cam.look.tilt || 0.33) - cam.tilt) * (1 - Math.exp(-dt * 2.2));   // look up a little more, to where the fireworks are
   cam.up += ((cam.look.upright || 0) - cam.up) * (1 - Math.exp(-dt * 2.2));
-  const p = cam.tilt + cam.pitch, cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), a = p * (1 - cam.up), lift = Math.tan(p * cam.up), cp = Math.cos(a), sp = Math.sin(a);
+  const p = Math.max(lowest(), cam.tilt + cam.pitch), cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), a = p * (1 - cam.up), lift = Math.tan(p * cam.up), cp = Math.cos(a), sp = Math.sin(a);
   const r = cam.r = [cy, 0, sy], up = [-sy * sp, cp, cy * sp], f = [sy * cp, sp, -cy * cp], u = up.map((v, i) => v - lift * f[i]);
   cam.u = up; cam.f = f.map((v, i) => v + lift * up[i]);   // `up` 1: the view is shifted, not tipped, so walls stay upright
   const d = v => -(v[0] * EYE[0] + v[1] * EYE[1] + v[2] * EYE[2]), fx = FY * H / W;
@@ -1390,7 +1392,7 @@ cv.addEventListener('pointermove', e => {
   if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 8) { drag = hold; hold = null; }
   if (drag) {
     cam.ty = clamp(drag.ty - (e.clientX - drag.x) / H * 1.1, -0.6, 0.6);
-    cam.tp = clamp(drag.tp + (e.clientY - drag.y) / H * 0.9, -0.2, 0.35);
+    cam.tp = clamp(drag.tp + (e.clientY - drag.y) / H * 0.9, Math.max(-0.2, lowest() - (cam.look.tilt || 0.33)), 0.35);
   }
   pointer = toWorld(e.clientX, e.clientY);
   if (started && peer && performance.now() - lastCursor > 125) { lastCursor = performance.now(); net.send({ k: 'c', x: +pointer[0].toFixed(2), y: +pointer[1].toFixed(2) }, true); }

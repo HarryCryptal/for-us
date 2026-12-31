@@ -832,17 +832,34 @@ window.SkyScenes = (() => {
     // The tree on the left, its string lights, and the short run to a post.
     TREE: [-0.86, -0.31],
     strands() { const [x, y] = this.TREE, hang = (a, b, sag, n) => Array.from({ length: n }, (_, i) => { const u = i / (n - 1); return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - sag * 4 * u * (1 - u)]; }); return [hang([x + 0.05, y + 0.42], [-0.385, 0.005], 0.050, 13), hang([x - 0.27, y + 0.50], [x + 0.02, y + 0.63], 0.034, 8), hang([x + 0.02, y + 0.63], [x + 0.29, y + 0.53], 0.036, 8), hang([x - 0.20, y + 0.74], [x + 0.16, y + 0.72], 0.028, 8), Array.from({ length: 11 }, (_, i) => [x + Math.sin(i * 1.75) * 0.021, y + 0.045 + i * 0.029])]; },
+    // A soft woven blanket folded over the back of a chair: its top follows the slats, then it hangs in loose folds.
+    throwOver(c, x, y, s) {
+      const top = X => 1.045 - 1.25 * X * X, hem = u => 0.37 + 0.030 * Math.sin(u * 8 + 0.6) + 0.045 * u, wool = [204, 138, 94];
+      const P = (u, v) => { const X = -0.425 + 0.52 * u, w = 1 - 0.07 * Math.sin(v * 2.2); return [x + s * (-0.165 + (X + 0.165) * w + 0.012 * v * Math.sin(v * 5 + u * 3)), y + s * (top(X) + (hem(u) - top(X)) * v)]; };
+      const run = (f, n = 24) => Array.from({ length: n + 1 }, (_, i) => f(i / n)), band = (v0, v1) => [...run(u => P(u, v0)), ...run(u => P(1 - u, v1))], edge = [...run(u => P(u, 0)), ...run(v => P(1, v)), ...run(u => P(1 - u, 1)), ...run(v => P(0, 1 - v))];
+      poly(c, edge.map(([a, b]) => [a + s * 0.022, b - s * 0.018]), rgb([18, 10, 20], 0.38));          // its shadow on the wood
+      for (let i = 0; i <= 26; i++) { const p = P(0.015 + 0.97 * i / 26, 0.985), l = s * (0.060 + 0.014 * Math.sin(i * 2.7)); line(c, [p, [p[0] + s * 0.008 * Math.sin(i * 1.9), p[1] - l]], s * 0.011, rgb(mix([240, 214, 182], [150, 110, 100], 0.35 + 0.3 * Math.sin(i * 1.3)))); }
+      c.save(); c.beginPath(); edge.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.clip();
+      const g = c.createLinearGradient(x - s * 0.42, 0, x + s * 0.10, 0); g.addColorStop(0, rgb(mix(wool, [40, 20, 44], 0.40))); g.addColorStop(1, rgb(wool)); poly(c, edge, g);
+      for (const [v0, v1, col] of [[0.13, 0.17, [246, 222, 190]], [0.19, 0.27, [168, 78, 76]], [0.29, 0.33, [246, 222, 190]], [0.66, 0.70, [246, 222, 190]], [0.72, 0.82, [168, 78, 76]], [0.84, 0.88, [246, 222, 190]]]) poly(c, band(v0, v1), rgb(col, 0.88));
+      for (const [u, w, a] of [[0.14, 0.050, 0.26], [0.39, 0.060, 0.30], [0.63, 0.045, 0.22], [0.86, 0.055, 0.26]]) for (const k of [1, 0.62, 0.3]) {      // folds: a soft shadow, with light on the side towards the fire
+        line(c, run(v => P(u + 0.03 * Math.sin(v * 3 + u * 9), 0.06 + v * 0.94)), s * w * k * 1.7, rgb([62, 24, 40], a * 0.42)); line(c, run(v => P(u - 0.085 + 0.03 * Math.sin(v * 3 + u * 9), 0.06 + v * 0.94)), s * w * k, rgb([255, 220, 170], a * 0.26));
+      }
+      poly(c, band(0, 0.055), rgb([255, 214, 164], 0.34)); poly(c, band(0.055, 0.10), rgb([58, 22, 38], 0.16));      // the roll where it goes over the top
+      c.restore();
+    },
     *front(c, r) {
       const put = this.put = this.put || florist(), [fx, fy] = this.FIRE, lit = (x, y) => Math.min(1, 0.20 + 0.85 * Math.exp(-((x - fx) ** 2 + ((y - fy) * 1.6) ** 2) / 0.055) + 0.42 * Math.exp(-((x + 0.80) ** 2 + (y - 0.05) ** 2) / 0.16)), G = this.LEDGE;
       c.fillStyle = rgb([17, 22, 32]); c.fillRect(-L, BOTTOM, 2 * L, 0.12); c.translate(0, this.UP);
       land(c, G, fade(c, -0.25, -0.46, rgb([40, 46, 56]), rgb([17, 22, 32])));
       for (let i = 0; i < 5200; i++) { if (i % 400 === 0) yield; const x = (r() * 2 - 1) * L, d = Math.pow(r(), 1.2) * 0.17, y = G(x) - d, s = 0.010 + d * 0.16; line(c, [[x, y], [x + (r() - 0.5) * s * 0.9, y + s * (0.7 + r() * 0.6)]], 0.0013 + d * 0.006, rgb(night(mix([58, 100, 66], [136, 140, 82], r()), lit(x, y) * 0.95), 0.85)); }
+      for (let i = 0; i < 2600; i++) { if (i % 400 === 0) yield; const x = ((i * 0.618034) % 1 * 2 - 1) * L, d = 0.13 + 0.15 * i / 2600, y = G(x) - d - 0.02 * ((i * 0.7549) % 1), h = 0.026 + 0.022 * ((i * 0.5698) % 1); line(c, [[x, y], [x + ((i * 0.3247) % 1 - 0.5) * h * 0.9, y + h]], 0.0021 + d * 0.004, rgb(night(mix([50, 88, 62], [120, 126, 78], (i * 0.8192) % 1), lit(x, y) * 0.72), 0.8)); }      // more grass, right down to your feet
       c.save(); c.translate(fx, fy); c.scale(1, 0.32); glow(c, 0, 0, 0.50, [255, 150, 70], 0.50); c.restore();
       // blanket
       { const B = (u, v) => [-0.115 + (u - 0.5) * (0.30 + 0.07 * (1 - v)), -0.384 + 0.066 * v]; poly(c, [B(0, 0), B(1, 0), B(1, 1), B(0, 1)], rgb([164, 62, 66])); for (let i = 1; i < 8; i++) { poly(c, [B((i - 0.22) / 8, 0), B((i + 0.22) / 8, 0), B((i + 0.22) / 8, 1), B((i - 0.22) / 8, 1)], rgb([240, 206, 176], 0.40)); if (i < 5) poly(c, [B(0, (i - 0.22) / 5), B(1, (i - 0.22) / 5), B(1, (i + 0.22) / 5), B(0, (i + 0.22) / 5)], rgb([244, 214, 184], 0.36)); } for (let i = 0; i <= 40; i++) { const p = B(i / 40, 0); line(c, [p, [p[0], p[1] - 0.006]], 0.0014, rgb([232, 190, 160])); } }
       // two chairs side by side, a throw over one, two mugs between them
       for (const [x, wood] of [[-0.205, [150, 92, 66]], [-0.045, [138, 84, 64]]]) { c.save(); c.translate(x, -0.352); c.scale(1, 0.24); disc(c, 0, 0, 0.075, rgb([6, 8, 16], 0.55)); c.restore(); chair(c, x, -0.352, 0.128, wood, rgb([54, 32, 34])); line(c, [[x + 0.052, -0.33], [x + 0.050, -0.238]], 0.0026, rgb([255, 176, 110], 0.55)); }
-      { const x = -0.205, y = -0.352; poly(c, [[x - 0.054, y + 0.124], [x + 0.012, y + 0.131], [x + 0.014, y + 0.052], [x - 0.046, y + 0.044]], rgb([206, 142, 96])); for (let i = 0; i < 4; i++) line(c, [[x - 0.052 + i * 0.002, y + 0.108 - i * 0.017], [x + 0.013, y + 0.115 - i * 0.017]], 0.0036, rgb(i % 2 ? [246, 222, 190] : [168, 82, 78])); for (let i = 0; i <= 12; i++) { const u = i / 12; line(c, [[x - 0.046 + 0.060 * u, y + 0.045 + 0.008 * u], [x - 0.046 + 0.060 * u, y + 0.036 + 0.008 * u]], 0.0015, rgb([246, 222, 190])); } }
+      this.throwOver(c, -0.205, -0.352, 0.128);
       { const x = -0.125, y = -0.345; poly(c, [[x - 0.022, y + 0.032], [x + 0.022, y + 0.032], [x + 0.020, y + 0.038], [x - 0.020, y + 0.038]], rgb([176, 112, 76])); for (const q of [-1, 1]) line(c, [[x + q * 0.016, y], [x + q * 0.014, y + 0.032]], 0.004, rgb([90, 54, 46])); for (const [q, col] of [[-0.009, [240, 226, 206]], [0.009, [214, 104, 110]]]) { c.fillStyle = rgb(col); c.fillRect(x + q - 0.0055, y + 0.038, 0.011, 0.013); disc(c, x + q, y + 0.051, 0.0055, rgb(mix(col, [70, 30, 20], 0.6)), 0.0016); for (let j = 0; j < 3; j++) disc(c, x + q + Math.sin(j * 1.7) * 0.003, y + 0.058 + j * 0.008, 0.004 + j * 0.0015, rgb([255, 236, 220], 0.10)); } }
       // the fire in its ring of stones
       for (let i = 0; i < 9; i++) { const a = Math.PI * (i + 0.5) / 9; disc(c, fx + Math.cos(a) * 0.050, fy + Math.sin(a) * 0.016, 0.0115, rgb(mix([96, 70, 70], [186, 120, 86], r() * 0.5)), 0.0085); }
