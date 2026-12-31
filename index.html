@@ -55,6 +55,7 @@
 
   .panel { position: fixed; right: 20px; bottom: 66px; width: 270px; box-sizing: border-box; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(6, 9, 19, 0.86); font-size: 12px; line-height: 1.6; }
   .panel p { margin: 0 0 12px; }
+  .panel a { color: #ffcf80; }
   .panel div { display: flex; flex-wrap: wrap; gap: 8px; }
   .panel form { display: flex; gap: 8px; margin-bottom: 14px; }
   .panel form input { flex: 1; min-width: 0; text-align: left; font-size: 12px; }
@@ -63,9 +64,10 @@
   #scenePanel button { flex: 1 1 40%; }
 
   /* The video keeps YouTube's minimum size (200 x 200) and nothing is drawn over it. */
-  #tv { position: fixed; left: 0; top: 0; z-index: 20; width: 200px; padding: 0 5px 5px; border: 1px solid var(--line); border-radius: 10px; background: #14111b; box-shadow: 0 8px 30px rgba(0, 0, 0, .55); }
-  #tvBar { height: 24px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; border-radius: 9px 9px 0 0; }
-  #tvBar::before { content: ''; width: 44px; height: 4px; border-radius: 4px; background: var(--soft); }
+  #tv { position: fixed; left: 0; top: 0; z-index: 20; width: 200px; }
+  #tvBar { height: 24px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
+  #tvBar::before { content: ''; width: 44px; height: 4px; border-radius: 4px; background: var(--soft); box-shadow: 0 0 6px #000; opacity: 0; transition: opacity .3s; }
+  #tv:hover #tvBar::before, #tvBar:focus-visible::before { opacity: 1; }
   #tvBar:hover::before, #tvBar:focus-visible::before { background: #ffcf80; }
   #tvBar:active { cursor: grabbing; }
   #tvBar:focus-visible { outline: 2px solid #ffcf80; outline-offset: 2px; }
@@ -95,7 +97,8 @@
 <div id="tv" hidden><div id="tvBar" tabindex="0" role="button" aria-label="Move the video. Drag, or use the arrow keys." title="drag to move"></div><div id="tvScreen"></div></div>
 <div id="musicPanel" class="panel" hidden>
   <p id="musicText"></p>
-  <form id="musicForm" autocomplete="off"><input id="musicInput" maxlength="300" placeholder="paste a YouTube link" aria-label="YouTube link"><button type="submit">add</button></form>
+  <form id="musicForm" autocomplete="off"><input id="musicInput" maxlength="300" placeholder="paste song link" aria-label="YouTube Music link"><button type="submit">add</button></form>
+  <p><a href="https://music.youtube.com/" target="_blank" rel="noopener noreferrer">open YouTube Music</a> to find a song, then Share, Copy link. Pick Song, not Video, to see the album cover.</p>
   <div id="musicButtons">
     <button id="bPause" type="button">pause</button>
     <button id="bSkip" type="button">next</button>
@@ -1105,14 +1108,14 @@ const music = (() => {
   function draw() {
     if ($('musicPanel').hidden) return;
     const n = st.list.length;
-    $('musicText').textContent = message || (n ? `Song ${st.i + 1} of ${n}, playing for both of you.` : 'Paste a YouTube link and it plays for both of you.');
+    $('musicText').textContent = message || (n ? `Song ${st.i + 1} of ${n}, playing for both of you.` : 'Paste a YouTube Music link and it plays for both of you.');
     $('musicButtons').hidden = !n; $('bPause').textContent = st.paused === null ? 'pause' : 'play'; $('bSkip').disabled = n < 2;
   }
   return {
     get state() { return st; }, get player() { return player; }, get corrected() { return corrected; }, pos, parse, adopt, draw, drop, tick, failed,
     add(text) {
       const id = parse(text);
-      if (!id) { message = 'That doesn’t look like a link to one YouTube video.'; draw(); return false; }
+      if (!id) { message = 'That doesn’t look like a link to one song.'; draw(); return false; }
       if (st.list.length >= MAX) { message = 'The list is full. Remove a song first.'; draw(); return false; }
       message = '';
       const list = [...st.list, id];
